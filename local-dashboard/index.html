@@ -578,9 +578,9 @@ button.icon-btn:hover, select.ctrl-select:hover { border-color: var(--border-str
   <nav class="nav" id="navList"></nav>
   <div class="sidebar-footer">
     <div>Sync: <span id="lastSync" style="color:var(--text-strong);font-family:var(--mono);">-</span></div>
-    <div>View klasik MRTG: <a href="/classic" target="_blank">/classic</a></div>
-    <div>Status JSON: <a href="/status.json" target="_blank">/status.json</a></div>
-  <div>Nodes API: <a href="/api/nodes" target="_blank">/api/nodes</a></div>
+    <div>View klasik MRTG: <a href="classic" target="_blank">classic</a></div>
+    <div>Status JSON: <a href="status.json" target="_blank">status.json</a></div>
+    <div>Nodes API: <a href="api/nodes" target="_blank">api/nodes</a></div>
   </div>
 </aside>
 
@@ -740,7 +740,7 @@ function renderSidebar() {
   ];
   d.nodes.forEach(n => {
     const active = state.view === n.id ? "active" : "";
-    const hr = n.latest.hit_ratio;
+    const hr = Number((n.latest && n.latest.hit_ratio) || 0);
     items.push(`<div class="nav-item ${active}" onclick="setView('${n.id}')">
       <div class="nav-item-left">
         <span class="dot ${n.online ? "online" : "offline"}"></span>
@@ -1581,10 +1581,10 @@ function renderDashboard() {
 /* Fetch & Controls */
 async function fetchAndRender() {
   try {
-    const res = await fetch(`/api/metrics?range=${encodeURIComponent(state.range)}&t=${Date.now()}`, { cache: "no-store" });
-    if (!res.ok) throw new Error("HTTP " + res.status);
+    const res = await fetch(`api/metrics?range=${encodeURIComponent(state.range)}&t=${Date.now()}`, { cache: "no-store" });
+    if (!res.ok) throw new Error(`HTTP ${res.status} (${res.url})`);
     state.data = await res.json();
-    document.getElementById("lastSync").textContent = state.data.updated_at.split(" ").slice(1, 3).join(" ");
+    document.getElementById("lastSync").textContent = (state.data.updated_at || "-").split(" ").slice(1, 3).join(" ");
     const mb = document.getElementById("modeBadge");
     if (state.data.data_mode === "live") {
       mb.textContent = "CLUSTER LIVE";
@@ -1603,6 +1603,14 @@ async function fetchAndRender() {
     renderDashboard();
   } catch (err) {
     console.error("Failed to load metrics:", err);
+    if (!state.data) {
+      document.getElementById("dashboardContent").innerHTML = `<div class="node-error-note" style="padding:18px;font-size:12.5px;margin:20px auto;max-width:640px;">
+        <strong>Gagal memuat metrik DNS cluster:</strong> ${String(err.message || err)}<br>
+        <span style="color:var(--text-muted);font-family:var(--font);display:inline-block;margin-top:6px;">
+          Pastikan URL diakhiri tanda <code>/</code> (mis. <code>/dns-monitor/</code>) dan service <code>dns-dashboard</code> sedang berjalan.
+        </span>
+      </div>`;
+    }
   }
 }
 
