@@ -44,6 +44,7 @@ from parsers import parse_payload, parse_unbound_control_output  # noqa: E402
 from top_collector import TopCollector  # noqa: E402
 from ddos_detector import DDoSDetector  # noqa: E402
 from web_monitor import WebuzoMonitor  # noqa: E402
+from hub_integrator import get_hub_payload  # noqa: E402
 
 HOST = os.environ.get("DASH_HOST", "127.0.0.1")
 PORT = int(os.environ.get("DASH_PORT", "8080"))
@@ -1266,6 +1267,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
             qs = parse_qs(parsed.query)
             force_refresh = qs.get("refresh", ["0"])[0] == "1"
             self._send_json(200, WEBUZO.get_payload(force_refresh=force_refresh))
+            return
+
+        if path == "/api/hub":
+            self._send_json(200, get_hub_payload())
             return
 
         if path == "/health":

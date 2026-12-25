@@ -747,6 +747,7 @@ const state = {
   topResolve: true,
   ddosData: null,
   webuzoData: null,
+  hubData: null,
   topFilter: "",
   topLimit: 60,
   topLoading: false,
@@ -884,6 +885,11 @@ function renderSidebar() {
     <div class="nav-item-left"><span class="dot" style="background:${wzCol}"></span><div><div class="nav-item-name">Webuzo &amp; Web Security</div><div class="nav-item-sub">ClamAV, Imunify &amp; SSL</div></div></div>
     <div class="nav-metric" style="color:${wzCol}">${wzTxt}</div>
   </div>`);
+  const hubOn = state.hubData ? `${state.hubData.online_count}/${state.hubData.total_count}` : "hub";
+  items.push(`<div class="nav-item ${state.view === "hub" ? "active" : ""}" onclick="setView('hub')">
+    <div class="nav-item-left"><span class="dot" style="background:${PALETTE.blue}"></span><div><div class="nav-item-name">NOC Hub (Switch &amp; Ansible)</div><div class="nav-item-sub">Switch Monitor + Ansible</div></div></div>
+    <div class="nav-metric" style="color:${PALETTE.blue}">${hubOn}</div>
+  </div>`);
   items.push(`<div class="nav-section">Infrastructure</div>`);
   items.push(`<div class="nav-item ${state.view === "system" ? "active" : ""}" onclick="setView('system')">
     <div class="nav-item-left"><span class="dot info"></span><div><div class="nav-item-name">System &amp; Network</div><div class="nav-item-sub">${d.host.latest.os}</div></div></div>
@@ -903,6 +909,7 @@ function setView(view) {
   else if (view === "clients") label = "Clients & Domains (Top IP & Tujuan Query)";
   else if (view === "ddos") label = "DDoS & Anomaly Guard (FastNetMon-style)";
   else if (view === "webuzo") label = "Webuzo & Web Security (ClamAV, Imunify & SSL)";
+  else if (view === "hub") label = "Unified NOC Hub (Switch Monitor & Ansible)";
   else if (d) {
     const found = d.nodes.find(x => x.id === view);
     if (found) label = found.title;
@@ -2164,6 +2171,71 @@ sudo systemctl restart dns-dashboard</pre>
   `;
 }
 
+async function fetchHub() {
+  try {
+    const res = await fetch(`api/hub?t=${Date.now()}`, { cache: "no-store" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    state.hubData = await res.json();
+    renderSidebar();
+    if (state.view === "hub") renderHubView();
+  } catch (err) {
+    console.error("Failed to fetch NOC hub:", err);
+  }
+}
+
+function renderHubView() {
+  const root = document.getElementById("dashboardContent");
+  if (!state.hubData) {
+    root.innerHTML = `<div style="color:var(--text-muted);padding:32px;text-align:center;">Memeriksa status Switch Monitor &amp; Ansible Hub...</div>`;
+    fetchHub();
+    return;
+  }
+  const h = state.hubData;
+  const svcs = h.services || [];
+  root.innerHTML = `
+    <div class="panel" style="margin-bottom:14px;">
+      <div class="panel-head">
+        <div>
+          <div class="panel-title">Unified NOC Hub — Switch Monitor &amp; Ansible</div>
+          <div class="panel-sub">Last check: ${escHtml(h.updated_at || "-")} &bull; OLT tetap terpisah di <code>isp-radius-dashboard</code></div>
+        </div>
+        <button class="btn-capture" onclick="fetchHub()">Refresh Status</button>
+      </div>
+      <div class="panel-body">
+        <div class="grid-2">
+          ${svcs.map(s => `
+            <div class="panel" style="margin-bottom:0;border-left:4px solid ${s.online ? PALETTE.green : PALETTE.amber};">
+              <div class="panel-head">
+                <div>
+                  <div class="panel-title">${escHtml(s.name)}</div>
+                  <div class="panel-sub">${escHtml(s.repo)} &bull; ${escHtml(s.url)}</div>
+                </div>
+                <span class="panel-badge ${s.online ? "online" : "offline"}">${s.online ? `ONLINE (${s.latency_ms} ms)` : "OFFLINE"}</span>
+              </div>
+              <div class="panel-body">
+                <p style="font-size:12px;color:var(--text);line-height:1.5;margin-bottom:10px;">${escHtml(s.description)}</p>
+                ${s.error ? `<div class="node-error-note" style="margin-bottom:10px;">${escHtml(s.error)}</div>` : ""}
+                <div style="display:flex;gap:8px;align-items:center;">
+                  <a class="btn-capture" style="text-decoration:none;display:inline-flex;align-items:center;" href="${escHtml(s.public_url)}" target="_blank">Buka Dashboard &rarr;</a>
+                  <span style="font-size:11px;color:var(--text-muted);font-family:var(--mono);">HTTP ${s.status_code || "-"}</span>
+                </div>
+              </div>
+            </div>
+          `).join("")}
+        </div>
+      </div>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><div class="panel-title">Konfigurasi Nginx Unified Portal</div><div class="panel-sub">server/nginx-unified-noc.conf</div></div>
+      <div class="panel-body">
+        <p style="font-size:12px;color:var(--text);line-height:1.5;">
+          Sesuaikan port lokal melalui env (<code>SWITCH_MONITOR_URL</code>, <code>ANSIBLE_HUB_URL</code>) atau <code>local-dashboard/hub.json</code>, dan include <code>server/nginx-unified-noc.conf</code> di Nginx agar seluruh modul NOC terbuka dari satu domain.
+        </p>
+      </div>
+    </div>
+  `;
+}
+
 function renderDashboard() {
   const d = state.data;
   if (!d) return;
@@ -2172,6 +2244,7 @@ function renderDashboard() {
   else if (state.view === "clients") renderClientsView();
   else if (state.view === "ddos") renderDDoSView();
   else if (state.view === "webuzo") renderWebuzoView();
+  else if (state.view === "hub") renderHubView();
   else if (state.view === "system") renderSystem(d);
   else {
     const n = d.nodes.find(x => x.id === state.view);
@@ -2219,6 +2292,7 @@ async function fetchAndRender() {
     renderSidebar();
     if (state.view === "ddos") fetchDDoS(false);
     else if (state.view === "webuzo") fetchWebuzo(false);
+    else if (state.view === "hub") fetchHub();
     else if (state.view !== "clients") renderDashboard();
   } catch (err) {
     console.error("Failed to load metrics:", err);

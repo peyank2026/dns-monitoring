@@ -7,3 +7,4 @@ local-dashboard/metrics.db-shm
 local-dashboard/metrics.db-wal
 local-dashboard/nodes.json
 local-dashboard/websites.json
+local-dashboard/hub.json
