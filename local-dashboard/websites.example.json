@@ -1,0 +1,8 @@
+{
+  "websites": [
+    { "name": "Portal Utama", "url": "https://example.com" }
+  ],
+  "agents": [
+    { "name": "Webuzo Server 1", "url": "http://IP_SERVER_WEBUZO:9105/metrics", "token": "GANTI_TOKEN_AGENT" }
+  ]
+}

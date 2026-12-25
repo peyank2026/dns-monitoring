@@ -746,6 +746,7 @@ const state = {
   topData: null,
   topResolve: true,
   ddosData: null,
+  webuzoData: null,
   topFilter: "",
   topLimit: 60,
   topLoading: false,
@@ -876,6 +877,13 @@ function renderSidebar() {
     <div class="nav-item-left"><span class="dot" style="background:${ddosCol}"></span><div><div class="nav-item-name">DDoS &amp; Anomaly Guard</div><div class="nav-item-sub">FastNetMon-style &bull; EMA + DBR</div></div></div>
     <div class="nav-metric" style="color:${ddosCol}">${ddosSt}</div>
   </div>`);
+  const wzAlerts = state.webuzoData ? state.webuzoData.alert_count : 0;
+  const wzCol = !state.webuzoData || !state.webuzoData.configured ? PALETTE.blue : (wzAlerts > 0 ? PALETTE.red : PALETTE.green);
+  const wzTxt = !state.webuzoData || !state.webuzoData.configured ? "SETUP" : (wzAlerts > 0 ? `${wzAlerts} ALERT` : "OK");
+  items.push(`<div class="nav-item ${state.view === "webuzo" ? "active" : ""}" onclick="setView('webuzo')">
+    <div class="nav-item-left"><span class="dot" style="background:${wzCol}"></span><div><div class="nav-item-name">Webuzo &amp; Web Security</div><div class="nav-item-sub">ClamAV, Imunify &amp; SSL</div></div></div>
+    <div class="nav-metric" style="color:${wzCol}">${wzTxt}</div>
+  </div>`);
   items.push(`<div class="nav-section">Infrastructure</div>`);
   items.push(`<div class="nav-item ${state.view === "system" ? "active" : ""}" onclick="setView('system')">
     <div class="nav-item-left"><span class="dot info"></span><div><div class="nav-item-name">System &amp; Network</div><div class="nav-item-sub">${d.host.latest.os}</div></div></div>
@@ -894,6 +902,7 @@ function setView(view) {
   if (view === "system") label = "System & Network (Local Host)";
   else if (view === "clients") label = "Clients & Domains (Top IP & Tujuan Query)";
   else if (view === "ddos") label = "DDoS & Anomaly Guard (FastNetMon-style)";
+  else if (view === "webuzo") label = "Webuzo & Web Security (ClamAV, Imunify & SSL)";
   else if (d) {
     const found = d.nodes.find(x => x.id === view);
     if (found) label = found.title;
@@ -2060,6 +2069,101 @@ function renderDDoSView() {
   `;
 }
 
+async function fetchWebuzo(forceRefresh = false) {
+  try {
+    const res = await fetch(`api/webuzo?refresh=${forceRefresh ? "1" : "0"}&t=${Date.now()}`, { cache: "no-store" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    state.webuzoData = await res.json();
+    renderSidebar();
+    if (state.view === "webuzo") renderWebuzoView();
+  } catch (err) {
+    console.error("Failed to fetch webuzo status:", err);
+  }
+}
+
+function renderWebuzoView() {
+  const root = document.getElementById("dashboardContent");
+  if (!state.webuzoData) {
+    root.innerHTML = `<div style="color:var(--text-muted);padding:32px;text-align:center;">Memuat status Webuzo &amp; Website...</div>`;
+    fetchWebuzo(false);
+    return;
+  }
+  const w = state.webuzoData;
+  if (!w.configured) {
+    root.innerHTML = `<div class="panel">
+      <div class="panel-head"><div class="panel-title">Webuzo &amp; Web Security Monitor — Belum Dikonfigurasi</div><span class="panel-badge">SETUP</span></div>
+      <div class="panel-body">
+        <p style="font-size:12.5px;color:var(--text);line-height:1.6;">
+          Pantau status HTTP/SSL website Anda sekaligus hasil <strong>Imunify / ClamAV</strong> dan perubahan file <code>.php</code> 24 jam terakhir di server Webuzo tanpa perlu login ke panel Webuzo setiap hari.
+        </p>
+        <pre class="help-pre"># 1. Di server Webuzo: jalankan agent keamanan (port 9105)
+WEBUZO_AGENT_TOKEN="token-rahasia" python3 /opt/dns-monitoring/agents/webuzo-agent.py
+
+# 2. Di server monitoring (/opt/dns-monitoring/local-dashboard):
+cp websites.example.json websites.json
+nano websites.json   # isi URL website + IP agent Webuzo
+sudo systemctl restart dns-dashboard</pre>
+      </div>
+    </div>`;
+    return;
+  }
+
+  const sites = w.websites || [];
+  const agents = w.agents || [];
+
+  root.innerHTML = `
+    <div class="panel" style="margin-bottom:14px;">
+      <div class="panel-head">
+        <div>
+          <div class="panel-title">Website HTTP &amp; SSL Health</div>
+          <div class="panel-sub">Last check: ${escHtml(w.updated_at || "-")}</div>
+        </div>
+        <button class="btn-capture" onclick="fetchWebuzo(true)">Check Now</button>
+      </div>
+      <div class="panel-body table-scroll">
+        ${sites.length ? `<table class="data-table"><thead><tr><th>Name</th><th>URL</th><th>Status</th><th>TTFB</th><th>SSL Expiry</th><th>Info</th></tr></thead><tbody>` +
+          sites.map(s => {
+            const stBadge = s.ok ? `<span class="pill live">HTTP ${s.status_code}</span>` : `<span class="pill demo" style="background:#ffebee;color:#b71c1c;">${s.status_code ? "HTTP " + s.status_code : "DOWN"}</span>`;
+            const sslTxt = s.ssl_days_left !== null && s.ssl_days_left !== undefined
+              ? `<span style="color:${s.ssl_days_left <= 14 ? PALETTE.red : PALETTE.green};font-weight:600;">${s.ssl_days_left} hari</span>` : "-";
+            return `<tr><td><strong>${escHtml(s.name)}</strong></td><td style="font-family:var(--mono);font-size:11px;">${escHtml(s.url)}</td><td>${stBadge}</td><td>${s.ttfb_ms} ms</td><td>${sslTxt}</td><td style="color:var(--text-muted);">${escHtml(s.error || "OK")}</td></tr>`;
+          }).join("") + `</tbody></table>`
+          : `<div style="color:var(--text-muted);padding:14px;text-align:center;">Belum ada URL website di <code>websites.json</code>.</div>`}
+      </div>
+    </div>
+
+    ${agents.map(a => {
+      const d = a.data || {};
+      const sys = d.system || {};
+      const im = d.imunify || {};
+      const cl = d.clamav || {};
+      const svcs = d.services || {};
+      const phps = d.recent_php_24h || [];
+      return `<div class="panel" style="margin-bottom:14px;">
+        <div class="panel-head">
+          <div><div class="panel-title">${escHtml(a.name)} (${escHtml(d.hostname || a.url)})</div><div class="panel-sub">RAM ${sys.ram_pct || 0}% &bull; Disk / ${sys.disk_pct || 0}% &bull; Load ${sys.load1 || 0}</div></div>
+          <span class="panel-badge ${a.online ? "online" : "offline"}">${a.online ? "ONLINE" : "OFFLINE"}</span>
+        </div>
+        <div class="panel-body">
+          ${!a.online ? `<div class="node-error-note">${escHtml(a.error || "Agent tidak terjangkau")}</div>` : `
+            <div class="kpi-grid" style="margin-bottom:12px;">
+              <div class="kpi-card"><div class="kpi-label">Imunify (${escHtml(im.installed || "n/a")})</div><div class="kpi-val" style="color:${(im.malicious_count || 0) > 0 ? PALETTE.red : PALETTE.green}">${im.malicious_count ?? "-"}</div><div class="kpi-sub">Malicious terdeteksi</div></div>
+              <div class="kpi-card"><div class="kpi-label">ClamAV Log</div><div class="kpi-val" style="color:${(cl.recent_found || 0) > 0 ? PALETTE.red : PALETTE.green}">${cl.recent_found ?? 0}</div><div class="kpi-sub">FOUND di log terbaru</div></div>
+              <div class="kpi-card"><div class="kpi-label">File .php Baru (24j)</div><div class="kpi-val" style="color:${phps.length > 0 ? PALETTE.amber : PALETTE.green}">${phps.length}</div><div class="kpi-sub">Modifikasi di public_html</div></div>
+              <div class="kpi-card"><div class="kpi-label">Disk / Usage</div><div class="kpi-val" style="color:${pctColor(sys.disk_pct || 0)}">${sys.disk_pct || 0}%</div><div class="kpi-sub">RAM: ${sys.ram_pct || 0}%</div></div>
+              <div class="kpi-card"><div class="kpi-label">Services</div><div class="kpi-val">${Object.values(svcs).filter(v => v === "active").length}/${Object.keys(svcs).length}</div><div class="kpi-sub">Active systemd units</div></div>
+            </div>
+            <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;">
+              ${Object.entries(svcs).map(([k, v]) => `<span class="pill ${v === "active" ? "live" : "demo"}">${escHtml(k)}: ${escHtml(v)}</span>`).join("")}
+            </div>
+            ${phps.length ? `<div style="margin-top:8px;"><strong style="font-size:11.5px;">File .php termodifikasi 24 jam terakhir:</strong><pre class="help-pre">${escHtml(phps.join("\n"))}</pre></div>` : ""}
+          `}
+        </div>
+      </div>`;
+    }).join("")}
+  `;
+}
+
 function renderDashboard() {
   const d = state.data;
   if (!d) return;
@@ -2067,6 +2171,7 @@ function renderDashboard() {
   if (state.view === "overview") renderOverview(d);
   else if (state.view === "clients") renderClientsView();
   else if (state.view === "ddos") renderDDoSView();
+  else if (state.view === "webuzo") renderWebuzoView();
   else if (state.view === "system") renderSystem(d);
   else {
     const n = d.nodes.find(x => x.id === state.view);
@@ -2113,6 +2218,7 @@ async function fetchAndRender() {
     }
     renderSidebar();
     if (state.view === "ddos") fetchDDoS(false);
+    else if (state.view === "webuzo") fetchWebuzo(false);
     else if (state.view !== "clients") renderDashboard();
   } catch (err) {
     console.error("Failed to load metrics:", err);

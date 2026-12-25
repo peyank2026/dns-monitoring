@@ -43,6 +43,7 @@ sys.path.insert(0, str(BASE_DIR))
 from parsers import parse_payload, parse_unbound_control_output  # noqa: E402
 from top_collector import TopCollector  # noqa: E402
 from ddos_detector import DDoSDetector  # noqa: E402
+from web_monitor import WebuzoMonitor  # noqa: E402
 
 HOST = os.environ.get("DASH_HOST", "127.0.0.1")
 PORT = int(os.environ.get("DASH_PORT", "8080"))
@@ -1162,6 +1163,7 @@ class MonitoringStore:
 STORE = MonitoringStore()
 TOP = TopCollector(is_live_mode=STORE.is_live_mode)
 DDOS = DDoSDetector(is_live_mode=STORE.is_live_mode)
+WEBUZO = WebuzoMonitor()
 DDOS.evaluate(*STORE.get_ddos_inputs())
 
 
@@ -1258,6 +1260,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
             qs = parse_qs(parsed.query)
             refresh_blocks = qs.get("refresh_blocks", ["0"])[0] == "1"
             self._send_json(200, DDOS.get_payload(refresh_blocks=refresh_blocks))
+            return
+
+        if path == "/api/webuzo":
+            qs = parse_qs(parsed.query)
+            force_refresh = qs.get("refresh", ["0"])[0] == "1"
+            self._send_json(200, WEBUZO.get_payload(force_refresh=force_refresh))
             return
 
         if path == "/health":
