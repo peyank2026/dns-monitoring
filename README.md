@@ -185,3 +185,72 @@ DNS_AGENT_TOKEN="isi-token-agent-jika-diaktifkan"
 - **DNSdist lokal (`dnsdist1`)**: pastikan `webserver("127.0.0.1:8083")` aktif dan **ganti `apiKey` default** (`GantiAPIKeyKuat`) dengan string acak yang kuat di `/etc/dnsdist/dnsdist.conf` serta `nodes.json` / `/etc/default/unbound-graph`.
 - **Counter BIND9**: pada beberapa versi BIND9 (`statistics-channels`), `CacheHits` menghitung lookup RRset internal sehingga rasio cache dapat terbaca mendekati `100%` dibanding `total_queries`.
 - **File lokal yang di-ignore Git**: `local-dashboard/nodes.json` dan `local-dashboard/metrics.db*` sudah masuk `.gitignore` agar kredensial dan database lokal tidak ikut ter-commit.
+
+---
+
+## DDoS Mitigation, FastNetMon + MikroTik Blackhole & Bruteforce Guard
+
+Repo ini dilengkapi deteksi anomali ala FastNetMon di dashboard (`local-dashboard/ddos_detector.py`, endpoint `/api/ddos`), konfigurasi mitigasi berlapis (`mitigation/`), serta skrip audit/uji lab (`pentest/`).
+
+### 1. DDoS & Anomaly Guard di Dashboard (`local-dashboard/`)
+- Memantau lonjakan QPS terhadap EMA baseline (dengan *warmup window* 6 sampel awal), **NXDOMAIN Water Torture**, **SERVFAIL**, bandwidth RX host, serta `showDynBlocks()` dari `dnsdist -c`.
+- Variabel env opsional: `DDOS_QPS_THRESHOLD` (`15000`), `DDOS_SPIKE_MULTIPLIER` (`3.0`), `DDOS_MIN_SPIKE_QPS` (`2500`), `DDOS_WARMUP_SAMPLES` (`6`), `DDOS_NXDOMAIN_PCT` (`35`), `DDOS_SERVFAIL_PCT` (`20`), `DDOS_RX_MBPS_THRESHOLD` (`500`), `DDOS_WEBHOOK_URL`.
+
+### 2. FastNetMon (IPFIX/NetFlow) → MikroTik RouterOS v7 Blackhole
+Untuk mendeteksi SYN flood / UDP flood ke **seluruh IP client** (termasuk serangan non-DNS) dan otomatis memasukkannya ke `/ip route` blackhole atau `address-list` di MikroTik Edge:
+
+```bash
+# Jalankan di server monitoring Linux (kredensial disimpan aman di /etc/default/fastnetmon-mitigation)
+sudo /opt/dns-monitoring/mitigation/setup-fastnetmon.sh \
+  --prefix "160.22.6.0/24" \
+  --mikrotik-host "IP_ROUTER_EDGE" \
+  --mikrotik-user "USER_MIKROTIK" \
+  --mikrotik-pass 'PASSWORD_KUAT' \
+  --mikrotik-mode "route" \
+  --pps 600000 \
+  --mbps 8000
+```
+- **Whitelist IP infrastruktur** (`/etc/networks_whitelist`): masukkan hanya IP `/32` yang tidak boleh ter-blackhole (Router Edge, server DNS/monitoring, CGNAT/BNG core), **jangan** memasukkan seluruh subnet client.
+- **Di MikroTik Edge** (lihat detail di `mitigation/mikrotik-blackhole.rsc`):
+  ```rsc
+  # Traffic Flow (IPFIX) ke FastNetMon UDP 2055
+  /ip traffic-flow set enabled=yes interfaces=WAN_UPLINK cache-entries=128k active-flow-timeout=15s inactive-flow-timeout=5s
+  /ip traffic-flow target add dst-address=IP_SERVER_FASTNETMON port=2055 version=ipfix
+
+  # Aktifkan REST API (www-ssl) khusus dari IP server monitoring
+  /certificate add name=mikrotik-api common-name=IP_ROUTER_EDGE days-valid=3650 key-size=2048 trusted=yes
+  /certificate sign mikrotik-api
+  /ip service set www-ssl certificate=mikrotik-api disabled=no address=IP_SERVER_FASTNETMON/32
+  ```
+
+### 3. Proteksi Bruteforce & SYN Flood di MikroTik (Low-PPS)
+Serangan bruteforce (SSH, Winbox, API, RDP) biasanya ber-PPS rendah sehingga tidak memicu FastNetMon. Tangani langsung di firewall MikroTik (`mitigation/mikrotik-blackhole.rsc`):
+```rsc
+# Lindungi CPU router dari SYN Flood
+/ip settings set tcp-syncookies=yes
+
+# Drop cepat semua IP di daftar blackhole sebelum connection tracking
+/ip firewall raw
+add chain=prerouting src-address-list=ddos_blackhole action=drop comment="FastNetMon/Bruteforce Blackhole SRC"
+add chain=prerouting dst-address-list=ddos_blackhole action=drop comment="FastNetMon/Bruteforce Blackhole DST"
+
+# Bruteforce Guard (SSH 22 & Winbox 8291): > 10 koneksi baru/menit -> masuk blackhole 15 menit
+/ip firewall filter
+add chain=input protocol=tcp dst-port=22,8291 connection-state=new dst-limit=10/1m,5,src-address/1m action=accept comment="Allow normal mgmt rate"
+add chain=input protocol=tcp dst-port=22,8291 connection-state=new action=add-src-to-address-list address-list=ddos_blackhole address-list-timeout=15m comment="Bruteforce -> blackhole"
+```
+
+### 4. Mitigasi DNS & Firewall OS (`mitigation/`)
+- `mitigation/dnsdist-ddos.conf` — Dynamic Block Rules (`dynBlockRulesGroup`), opsi `BPFFilter` (eBPF/XDP), dan `TCAction()` untuk query `ANY` UDP.
+- `mitigation/nftables-dns.conf` — Rate-limit port `53`/`853` & dynamic blacklist Linux.
+- `mitigation/pf-dns.conf` — Rate-limit & `<abusive_dns>` overload table untuk OpenBSD/FreeBSD.
+
+### 5. Audit Keamanan & Uji Beban Lab (`pentest/`)
+> Gunakan hanya terhadap infrastruktur milik sendiri / environment lab.
+```bash
+# Audit non-destruktif (Open Resolver, ANY amplification, version.bind, TCP, AXFR)
+./pentest/dns-audit.sh 127.0.0.1 53
+
+# Simulasi stress-test lab (wajib --confirm-lab)
+./pentest/dns-stress-lab.sh --target IP_DNS_LAB --mode watertorture --qps 3000 --duration 20 --confirm-lab
+```
