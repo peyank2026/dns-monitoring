@@ -1634,8 +1634,8 @@ function registerHostCharts(d, suffix = "") {
     vFormat: v => fmtBps(v),
     yFormat: v => fmtBps(v, true),
     series: [
-      { key: "rx", label: "RX (Inbound)", data: s.map(p => p.rx_bps), color: PALETTE.green, fill: PALETTE.greenFill, width: 1.7 },
-      { key: "tx", label: "TX (Outbound)", data: s.map(p => p.tx_bps), color: PALETTE.blue, width: 1.7 },
+      { key: "rx", label: "RX (In)", data: s.map(p => p.rx_bps), color: PALETTE.green, fill: PALETTE.greenFill, width: 1.7 },
+      { key: "tx", label: "TX (Out)", data: s.map(p => p.tx_bps), color: PALETTE.blue, width: 1.7 },
     ],
   });
 }
@@ -1784,7 +1784,7 @@ function renderClientsView() {
   const toolbarHtml = `<div class="panel">
     <div class="panel-body" style="padding:8px 12px;">
       <div class="top-toolbar">
-        <input class="top-search" id="topSearchInput" type="text" placeholder="Filter IP/domain (mis. 160.22.6.219 atau google.com)..." value="${escHtml(state.topFilter)}"
+        <input class="top-search" id="topSearchInput" type="text" placeholder="Filter IP / domain..." value="${escHtml(state.topFilter)}"
           oninput="state.topFilter=this.value;"
           onkeydown="if(event.key==='Enter'){captureTopNow(true);}" />
         <select class="ctrl-select" onchange="state.topLimit=Number(this.value);" title="Jumlah baris grepq">
