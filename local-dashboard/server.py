@@ -41,6 +41,7 @@ from urllib.parse import parse_qs, urlparse
 BASE_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE_DIR))
 from parsers import parse_payload, parse_unbound_control_output  # noqa: E402
+from top_collector import TopCollector  # noqa: E402
 
 HOST = os.environ.get("DASH_HOST", "127.0.0.1")
 PORT = int(os.environ.get("DASH_PORT", "8080"))
@@ -1134,6 +1135,7 @@ class MonitoringStore:
 
 
 STORE = MonitoringStore()
+TOP = TopCollector(is_live_mode=STORE.is_live_mode)
 
 
 def _bg_loop():
@@ -1186,6 +1188,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
         if path == "/api/nodes":
             self._send_json(200, STORE.get_nodes_info())
+            return
+
+        if path == "/api/top":
+            self._send_json(200, TOP.get())
             return
 
         if path == "/api/metrics":

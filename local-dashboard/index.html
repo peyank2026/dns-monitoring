@@ -547,6 +547,70 @@ button.icon-btn:hover, select.ctrl-select:hover { border-color: var(--border-str
 .modal-close { background: var(--bg-control); border: 1px solid var(--border); color: var(--text); padding: 4px 10px; border-radius: 4px; cursor: pointer; }
 .modal-chart-wrap { height: 420px; position: relative; }
 
+/* Top Clients & Domains tables */
+.top-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.top-search {
+  background: var(--bg-control);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text-strong);
+  padding: 6px 10px;
+  font-size: 12px;
+  font-family: var(--mono);
+  min-width: 240px;
+  flex: 1;
+  max-width: 380px;
+}
+.top-search:focus { outline: none; border-color: var(--blue); }
+.rank-table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+.rank-table th {
+  text-align: left;
+  color: var(--text-muted);
+  font-size: 10px;
+  text-transform: uppercase;
+  padding: 4px 6px 6px;
+  border-bottom: 1px solid var(--border);
+  font-weight: 600;
+}
+.rank-table td { padding: 5px 6px; border-bottom: 1px solid rgba(255,255,255,0.04); vertical-align: middle; }
+.rank-table tr.clickable { cursor: pointer; }
+.rank-table tr.clickable:hover td { background: rgba(87, 148, 242, 0.10); }
+.rank-key { font-family: var(--mono); color: var(--text-strong); word-break: break-all; }
+.rank-num { font-family: var(--mono); text-align: right; color: var(--text-strong); white-space: nowrap; }
+.rank-bar-wrap { width: 72px; height: 6px; background: #262930; border-radius: 2px; overflow: hidden; }
+.rank-bar-fill { height: 100%; border-radius: 2px; }
+.rc-badge {
+  display: inline-block;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 3px;
+  border: 1px solid;
+}
+.rc-badge.NOERROR { color: var(--green); border-color: rgba(115,191,105,0.4); background: rgba(115,191,105,0.1); }
+.rc-badge.NXDOMAIN { color: var(--orange); border-color: rgba(255,152,48,0.4); background: rgba(255,152,48,0.12); }
+.rc-badge.SERVFAIL { color: var(--red); border-color: rgba(242,73,92,0.45); background: rgba(242,73,92,0.12); }
+.rc-badge.REFUSED { color: #f472b6; border-color: rgba(244,114,182,0.4); background: rgba(244,114,182,0.12); }
+.rc-badge.OTHER { color: var(--text-muted); border-color: var(--border); background: var(--bg-control); }
+.table-scroll { max-height: 380px; overflow-y: auto; }
+.help-pre {
+  background: #0d0f13;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 10px 12px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: #a9d1f7;
+  overflow-x: auto;
+  margin-top: 8px;
+}
+
 @media (max-width: 1280px) {
   .kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .detail-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -635,9 +699,11 @@ button.icon-btn:hover, select.ctrl-select:hover { border-color: var(--border-str
 
 <script>
 const state = {
-  view: "overview", // overview | system | dnsdist1 | unbound1 | ...
+  view: "overview", // overview | clients | system | dnsdist1 | unbound1 | ...
   range: "24h",
   data: null,
+  topData: null,
+  topFilter: "",
   timer: null,
   hiddenSeries: {}, // chartId -> Set(seriesKey)
   charts: {},       // chartId -> chartConfig
@@ -752,6 +818,11 @@ function renderSidebar() {
       <div class="nav-metric" style="color:${pctColor(hr, 0, 0, true)}">${hr.toFixed(1)}%</div>
     </div>`);
   });
+  items.push(`<div class="nav-section">Analytics</div>`);
+  items.push(`<div class="nav-item ${state.view === "clients" ? "active" : ""}" onclick="setView('clients')">
+    <div class="nav-item-left"><span class="dot" style="background:${PALETTE.purple}"></span><div><div class="nav-item-name">Clients &amp; Domains</div><div class="nav-item-sub">Top IP &amp; Tujuan Query</div></div></div>
+    <div class="nav-metric" style="color:${PALETTE.purple}">${state.topData && state.topData.available ? state.topData.top_clients.length : "top"}</div>
+  </div>`);
   items.push(`<div class="nav-section">Infrastructure</div>`);
   items.push(`<div class="nav-item ${state.view === "system" ? "active" : ""}" onclick="setView('system')">
     <div class="nav-item-left"><span class="dot info"></span><div><div class="nav-item-name">System &amp; Network</div><div class="nav-item-sub">${d.host.latest.os}</div></div></div>
@@ -765,6 +836,7 @@ function setView(view) {
   const d = state.data;
   let label = "Overview (All Nodes)";
   if (view === "system") label = "System & Network (Local Host)";
+  else if (view === "clients") label = "Clients & Domains (Top IP & Tujuan Query)";
   else if (d) {
     const found = d.nodes.find(x => x.id === view);
     if (found) label = found.title;
@@ -1565,11 +1637,190 @@ function renderSystem(d) {
   registerHostCharts(d, "");
 }
 
+function escHtml(s) {
+  return String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+function setTopFilter(val) {
+  state.topFilter = val || "";
+  if (state.view === "clients") renderClientsView();
+}
+
+function rankTableHtml(rows, color, keyLabel) {
+  const q = state.topFilter.trim().toLowerCase();
+  const filtered = q ? rows.filter(r => String(r.key).toLowerCase().includes(q)) : rows;
+  if (!filtered.length) {
+    return `<div style="color:var(--text-muted);font-size:11.5px;padding:18px 6px;text-align:center;">Tidak ada data yang cocok</div>`;
+  }
+  const maxVal = Math.max(...filtered.map(r => r.count || 0), 1);
+  const body = filtered.map(r => {
+    const w = Math.max(2, (r.count / maxVal) * 100);
+    const safeKey = escHtml(r.key);
+    const jsKey = String(r.key).replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+    return `<tr class="clickable" onclick="setTopFilter('${jsKey}')" title="Klik untuk filter aktivitas">
+      <td style="color:var(--text-muted);width:26px;">${r.rank}</td>
+      <td class="rank-key">${safeKey}</td>
+      <td style="width:78px;"><div class="rank-bar-wrap"><div class="rank-bar-fill" style="width:${w.toFixed(1)}%;background:${color}"></div></div></td>
+      <td class="rank-num">${fmtInt(r.count)}</td>
+      <td class="rank-num" style="color:var(--text-muted);width:48px;">${Number(r.pct || 0).toFixed(1)}%</td>
+    </tr>`;
+  }).join("");
+  return `<div class="table-scroll"><table class="rank-table">
+    <thead><tr><th>#</th><th>${keyLabel}</th><th>Share</th><th style="text-align:right">Hits</th><th style="text-align:right">%</th></tr></thead>
+    <tbody>${body}</tbody>
+  </table></div>`;
+}
+
+function renderClientsView() {
+  const activeSearch = document.activeElement && document.activeElement.id === "topSearchInput";
+  const caretPos = activeSearch ? document.activeElement.selectionStart : null;
+  const t = state.topData;
+  const el = document.getElementById("dashboardContent");
+  if (!t) {
+    el.innerHTML = `<div style="color:var(--text-muted);padding:32px;text-align:center;">Memuat Top Clients &amp; Domains...</div>`;
+    return;
+  }
+  if (!t.available) {
+    el.innerHTML = `<div class="panel">
+      <div class="panel-head"><div class="panel-title">Top Clients &amp; Domains — Belum Aktif</div><span class="panel-badge offline">UNAVAILABLE</span></div>
+      <div class="panel-body">
+        <div class="node-error-note">Error: ${escHtml(t.error || "dnsdist console tidak tersedia")}</div>
+        <p style="margin-top:10px;color:var(--text);font-size:12px;line-height:1.5;">
+          Fitur ini membaca <strong>ring buffer RAM bawaan <code>dnsdist</code></strong> via <code>dnsdist -c -e</code> (tanpa menulis log disk).
+          Pastikan <code>controlSocket</code> &amp; <code>setKey</code> aktif di <code>/etc/dnsdist/dnsdist.conf</code> pada server utama:
+        </p>
+        <pre class="help-pre">controlSocket("127.0.0.1:5199")
+setKey("KEY_BASE64_DARI_makeKey()")</pre>
+        <p style="margin-top:8px;color:var(--text-muted);font-size:11.5px;">
+          Uji langsung di server dengan: <code>sudo dnsdist -c -e "topClients(5)"</code> lalu restart <code>dns-dashboard</code>.
+        </p>
+      </div>
+    </div>`;
+    return;
+  }
+
+  const topC = t.top_clients[0];
+  const topQ = t.top_queries[0];
+  const srcBadge = t.source === "dnsdist-console" ? `<span class="panel-badge online">DNSDIST RING LIVE</span>` : `<span class="panel-badge" style="color:var(--orange);border-color:rgba(255,152,48,0.4);">SIMULATED DEMO</span>`;
+  const q = state.topFilter.trim().toLowerCase();
+  const recentFiltered = q
+    ? t.recent_queries.filter(r =>
+        String(r.client_ip).toLowerCase().includes(q) ||
+        String(r.qname).toLowerCase().includes(q) ||
+        String(r.rcode).toLowerCase().includes(q))
+    : t.recent_queries;
+
+  const recentRows = recentFiltered.length
+    ? recentFiltered.map(r => {
+        const rcCls = ["NOERROR", "NXDOMAIN", "SERVFAIL", "REFUSED"].includes(r.rcode) ? r.rcode : "OTHER";
+        const lat = (r.latency_ms !== null && r.latency_ms !== undefined) ? `${Number(r.latency_ms).toFixed(1)} ms` : "-";
+        const safeIp = escHtml(r.client_ip);
+        const safeDom = escHtml(r.qname);
+        const jsIp = String(r.client_ip).replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+        const jsDom = String(r.qname).replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+        return `<tr>
+          <td style="font-family:var(--mono);color:var(--text-muted);white-space:nowrap">${escHtml(r.age)}</td>
+          <td class="rank-key" style="cursor:pointer;color:var(--blue)" onclick="setTopFilter('${jsIp}')">${safeIp}</td>
+          <td class="rank-key" style="cursor:pointer" onclick="setTopFilter('${jsDom}')">${safeDom}</td>
+          <td style="font-family:var(--mono);color:var(--cyan)">${escHtml(r.qtype)}</td>
+          <td><span class="rc-badge ${rcCls}">${escHtml(r.rcode)}</span></td>
+          <td class="rank-num" style="color:${Number(r.latency_ms || 0) > 100 ? PALETTE.orange : "var(--text)"}">${lat}</td>
+          <td style="font-family:var(--mono);color:var(--text-muted);font-size:10.5px">${escHtml(r.server)}</td>
+        </tr>`;
+      }).join("")
+    : `<tr><td colspan="7" style="text-align:center;color:var(--text-muted);padding:16px;">Tidak ada entri ring buffer yang cocok</td></tr>`;
+
+  el.innerHTML = `
+    <div class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-label">Top Clients Tracked</div>
+        <div class="kpi-val" style="color:${PALETTE.blue}">${t.top_clients.length}</div>
+        <div class="kpi-sub">Dari ring buffer dnsdist</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Top Client IP</div>
+        <div class="kpi-val" style="color:${PALETTE.green};font-size:16px;font-family:var(--mono)">${topC ? escHtml(topC.key) : "-"}</div>
+        <div class="kpi-sub">${topC ? `${fmtInt(topC.count)} hits (${topC.pct}%)` : "-"}</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Top Domain</div>
+        <div class="kpi-val" style="color:${PALETTE.cyan};font-size:14px;font-family:var(--mono);word-break:break-all">${topQ ? escHtml(topQ.key) : "-"}</div>
+        <div class="kpi-sub">${topQ ? `${fmtInt(topQ.count)} hits (${topQ.pct}%)` : "-"}</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Top NXDOMAIN</div>
+        <div class="kpi-val" style="color:${PALETTE.orange}">${t.top_nxdomain.length}</div>
+        <div class="kpi-sub">Domain diblokir / tidak ada</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Top SERVFAIL</div>
+        <div class="kpi-val" style="color:${PALETTE.red}">${t.top_servfail.length}</div>
+        <div class="kpi-sub">Upstream / DNSSEC error</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Recent Entries</div>
+        <div class="kpi-val" style="color:${PALETTE.purple}">${t.recent_queries.length}</div>
+        <div class="kpi-sub">Updated ${(t.updated_at || "-").split(" ").slice(1,3).join(" ")}</div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-body" style="padding:8px 12px;">
+        <div class="top-toolbar">
+          <input class="top-search" id="topSearchInput" type="text" placeholder="Filter IP client, domain, atau RCODE..." value="${escHtml(state.topFilter)}" oninput="state.topFilter=this.value;clearTimeout(window._tfT);window._tfT=setTimeout(renderClientsView,120);" />
+          ${state.topFilter ? `<button class="icon-btn" onclick="setTopFilter('')">Reset Filter</button>` : ""}
+          <span style="margin-left:auto;display:flex;align-items:center;gap:8px;font-size:11px;color:var(--text-muted)">Klik IP/domain mana saja untuk filter ${srcBadge}</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="panel">
+        <div class="panel-head"><div class="panel-title">Top Client IPs &mdash; Dari IP Mana</div><span class="panel-badge">${t.top_clients.length} IP</span></div>
+        <div class="panel-body">${rankTableHtml(t.top_clients, PALETTE.blue, "Client IP")}</div>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><div class="panel-title">Top Queried Domains &mdash; Kemana Saja</div><span class="panel-badge">${t.top_queries.length} Domain</span></div>
+        <div class="panel-body">${rankTableHtml(t.top_queries, PALETTE.green, "Domain")}</div>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><div class="panel-title">Top NXDOMAIN / Diblokir</div><span class="panel-badge">${t.top_nxdomain.length} Domain</span></div>
+        <div class="panel-body">${rankTableHtml(t.top_nxdomain, PALETTE.orange, "Domain")}</div>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><div class="panel-title">Top SERVFAIL (Error Upstream / DNSSEC)</div><span class="panel-badge">${t.top_servfail.length} Domain</span></div>
+        <div class="panel-body">${rankTableHtml(t.top_servfail, PALETTE.red, "Domain")}</div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head"><div class="panel-title">Recent DNS Activity (Client IP &rarr; Domain &rarr; RCODE)</div><span class="panel-badge">${recentFiltered.length} baris</span></div>
+      <div class="panel-body">
+        <div class="table-scroll">
+          <table class="rank-table">
+            <thead><tr><th>Age</th><th>Client IP</th><th>Domain</th><th>Type</th><th>RCODE</th><th style="text-align:right">Latency</th><th>Backend</th></tr></thead>
+            <tbody>${recentRows}</tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  `;
+
+  if (activeSearch) {
+    const inp = document.getElementById("topSearchInput");
+    if (inp) {
+      inp.focus();
+      if (caretPos !== null) inp.setSelectionRange(caretPos, caretPos);
+    }
+  }
+}
+
 function renderDashboard() {
   const d = state.data;
   if (!d) return;
   state.charts = {};
   if (state.view === "overview") renderOverview(d);
+  else if (state.view === "clients") renderClientsView();
   else if (state.view === "system") renderSystem(d);
   else {
     const n = d.nodes.find(x => x.id === state.view);
@@ -1581,9 +1832,15 @@ function renderDashboard() {
 /* Fetch & Controls */
 async function fetchAndRender() {
   try {
-    const res = await fetch(`api/metrics?range=${encodeURIComponent(state.range)}&t=${Date.now()}`, { cache: "no-store" });
+    const [res, topRes] = await Promise.all([
+      fetch(`api/metrics?range=${encodeURIComponent(state.range)}&t=${Date.now()}`, { cache: "no-store" }),
+      fetch(`api/top?t=${Date.now()}`, { cache: "no-store" }).catch(() => null),
+    ]);
     if (!res.ok) throw new Error(`HTTP ${res.status} (${res.url})`);
     state.data = await res.json();
+    if (topRes && topRes.ok) {
+      state.topData = await topRes.json();
+    }
     document.getElementById("lastSync").textContent = (state.data.updated_at || "-").split(" ").slice(1, 3).join(" ");
     const mb = document.getElementById("modeBadge");
     if (state.data.data_mode === "live") {
