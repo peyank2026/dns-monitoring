@@ -1,25 +1,40 @@
-# Multi-DNS & Server Monitoring (DNSdist + Unbound + BIND9 + RRDtool)
+# Multi-DNS & Server Monitoring (DNSdist + Unbound + BIND9)
 
 Paket tergabung monitoring performa cluster DNS (**DNSdist**, **Unbound**, & **BIND9**) lintas OS (**Ubuntu/Debian, OpenBSD, FreeBSD**) serta resource server utama (**RAM, CPU, Load Average, Network RX/TX**).
 
+Tersedia **2 mode dashboard** dalam satu repo:
+1. **Grafana-Style Live Dashboard (`local-dashboard/`)** — interaktif, *real-time* (poll 5 detik), tanpa `rrdtool` & tanpa dependency eksternal (Python 3 stdlib + SQLite `metrics.db`).
+2. **Classic MRTG / RRDtool Dashboard (`server/`)** — grafik PNG statis via `rrdtool` & cron 5 menit.
+
 ## Fitur Utama
-- **Overview Ringkas (2 Kolom)**: menampilkan grafik *Cache Hit vs Miss* dari kelima DNS (`dnsdist1`, `unbound1`, `unbound2`, `bind1`, `bind2`) dalam 2 kolom + grafik *System & Network* di bawah.
-- **Detail Lengkap per Node (DNSdist & DNS 1–4)**: klik salah satu DNS di sidebar untuk melihat 6 grafik lengkap dalam 2 kolom:
-  - `Cache Hit vs Miss & Total QPS`
-  - `Cache Hit Ratio (%)`
-  - `DNS Responses & Blokir` (`NOERROR`, `NXDOMAIN`, `SERVFAIL`, `REFUSED`, `DNSSEC Bogus`)
-  - `Prefetch & Serve Expired`
-  - `Recursion Latency (ms)`
-  - `Cache Memory Usage` (`RRset` & `Message`, atau `Process / Cache Memory` untuk `dnsdist1`)
-- **Sidebar Klasik MRTG**: status `ONLINE`/`OFFLINE` real-time dari `status.json`, tab **Harian (24j) / Mingguan (7h) / Bulanan (30h)**, tombol Refresh, auto-refresh 5 menit (tanpa reset tab/filter), dan Lightbox Zoom.
-- **Skrip Stabil & Kompatibel**:
-  - `unbound-graph.sh` memakai proteksi `flock` (dengan fallback aman), sampling CPU akurat dari `/proc/stat`, environment variable untuk heredoc Python (tanpa konflik `stdin`), dukungan header `X-Auth-Token` untuk `DNS_AGENT_TOKEN`, override konfigurasi lewat `/etc/default/unbound-graph`, dan otomatis membuat `*-extra.rrd` tanpa mengganggu histori RRD lama.
-  - Agent `unbound-agent.py` & `bind-agent.py` mengekspor JSON lengkap (kompatibel mundur dengan format agent flat 5 field).
-- **Dashboard Preview Lokal (Grafana Style)**: tersedia di `local-dashboard/` (Python 3 stdlib, tanpa `rrdtool`), menampilkan metrik ala Grafana interaktif beserta telemetri host lokal secara live.
+
+### Grafana-Style Live Dashboard (`local-dashboard/`)
+- **Multi-Source / Multi-Format Sekaligus** (auto-detect atau eksplisit via `nodes.json`):
+  - `agent` — JSON bawaan repo ini (`unbound-agent.py` / `bind-agent.py`, default port `9100`)
+  - `unbound_local` — langsung menjalankan `unbound-control stats_noreset` lokal (tanpa agent)
+  - `dnsdist` — webserver JSON API (`http://127.0.0.1:8083/api/v1/servers/localhost/statistics`)
+  - `unbound_exporter` — format teks Prometheus (mis. `:9167/metrics`)
+  - `bind_exporter` — format teks Prometheus (mis. `:9119/metrics`)
+- **Perhitungan Live Akurat**: delta QPS / RCODE / prefetch / expired dihitung dari selisih counter antar poll (aman terhadap *counter reset* saat daemon restart).
+- **Status `ONLINE` / `OFFLINE` Nyata**: node live yang tidak terjangkau menampilkan status `OFFLINE` + detail error koneksi (tidak pernah jatuh ke data simulasi).
+- **Histori Persisten SQLite**: disimpan otomatis di `local-dashboard/metrics.db` (retensi 32 hari) sehingga rentang **15m / 1h / 6h / 24h / 7d / 30d** tetap ada lintas restart.
+- **UI Interaktif ala Grafana**:
+  - Dark theme, KPI stat card + sparkline, grafik hover crosshair & tooltip, klik legenda untuk toggle series, tombol fullscreen/zoom.
+  - Overview 2 kolom + perbandingan *Cluster QPS by Node* + panel *Local Host Telemetry (System & Network)*.
+  - Detail lengkap per node: donut *Cache Hit Ratio*, 6 grafik *time-series*, serta breakdown *Query Types*, *Transport & IPv6*, dan *DNSSEC Validation*.
+  - **Mode Demo Otomatis**: jika `nodes.json` / env `*_URL` belum ada, dashboard otomatis berjalan dalam mode `SIMULATED DEMO` (dengan metrik host tetap `HOST LIVE`).
+  - **Kompatibel Reverse Proxy Subpath**: seluruh path API memakai URL relatif (`api/metrics`, `api/nodes`, `status.json`, `classic`).
+
+### Classic RRDtool Dashboard (`server/`)
+- Overview 2 kolom (`dnsdist1`, `unbound1`, `unbound2`, `bind1`, `bind2`) + *System & Network*.
+- Detail 6 grafik per node (`Cache Hit vs Miss`, `Hit Ratio %`, `RCODE / DNSSEC Bogus`, `Prefetch & Serve Expired`, `Recursion Latency`, `Cache Memory Usage` / `Process / Cache Memory` untuk `dnsdist1`).
+- Tab **Harian (24j) / Mingguan (7h) / Bulanan (30h)**, Lightbox Zoom, auto-refresh 5 menit via JS (tanpa reset tab/filter).
+- `unbound-graph.sh` memakai proteksi `flock` (dengan fallback aman), sampling CPU dari `/proc/stat`, header `X-Auth-Token` untuk `DNS_AGENT_TOKEN`, dan override config lewat `/etc/default/unbound-graph`.
 
 ## Struktur Paket
-```
+```text
 dns-monitoring/
+├── .gitignore
 ├── install.sh
 ├── README.md
 ├── agents/
@@ -28,31 +43,100 @@ dns-monitoring/
 │   ├── systemd/dns-agent.service
 │   ├── freebsd/dns_agent
 │   └── openbsd/dns_agent
-├── server/
-│   ├── setup-rrd.sh
-│   ├── unbound-graph.sh
+├── local-dashboard/
+│   ├── server.py
+│   ├── parsers.py
 │   ├── index.html
-│   └── nginx-dns-stats.conf
-└── local-dashboard/
-    ├── server.py
-    └── index.html
+│   ├── dns-dashboard.service
+│   ├── nodes.example.json
+│   └── nodes.production.example.json
+└── server/
+    ├── setup-rrd.sh
+    ├── unbound-graph.sh
+    ├── index.html
+    └── nginx-dns-stats.conf
 ```
 
-## Preview Lokal Bergaya Grafana (macOS / Linux)
+## Deploy Grafana-Style Dashboard di Server Produksi (5/5 Live)
+```bash
+# 1. Clone repo
+git clone https://github.com/peyank2026/dns-monitoring.git /opt/dns-monitoring
+cd /opt/dns-monitoring/local-dashboard
+
+# 2. Siapkan konfigurasi 5 node (dnsdist1 + unbound1 lokal, unbound2/bind1/bind2 remote)
+cp nodes.production.example.json nodes.json
+nano nodes.json   # sesuaikan api_key dnsdist1 (dan tambah "token" jika agent pakai DNS_AGENT_TOKEN)
+
+# 3. Verifikasi akses lokal Unbound & DNSdist
+sudo unbound-control stats_noreset | head -n 5
+curl -sf -H "X-API-Key: API_KEY_ANDA" http://127.0.0.1:8083/api/v1/servers/localhost/statistics | head -c 200
+
+# 4. Jalankan sebagai service systemd (bind 127.0.0.1:8080)
+sudo cp dns-dashboard.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now dns-dashboard
+
+# 5. Cek status seluruh node
+sleep 10
+curl -s http://127.0.0.1:8080/api/nodes | python3 -m json.tool
+```
+
+### Akses Lewat Nginx Reverse Proxy (Subpath `/dns-monitor/`)
+Tambahkan di dalam blok `server { ... }` Nginx Anda:
+```nginx
+location = /dns-monitor {
+    return 301 /dns-monitor/;
+}
+
+location /dns-monitor/ {
+    proxy_pass http://127.0.0.1:8080/;
+    proxy_set_header Host $host;
+    auth_basic "DNS Monitoring";
+    auth_basic_user_file /etc/unbound/.htpasswd;
+}
+```
+Atau akses aman tanpa membuka port lewat SSH tunnel:
+```bash
+ssh -L 8080:127.0.0.1:8080 root@IP_SERVER_UTAMA
+# Buka http://127.0.0.1:8080
+```
+
+### Update di Server Produksi
+```bash
+cd /opt/dns-monitoring && git pull
+sudo systemctl restart dns-dashboard   # perlu hanya jika server.py / parsers.py berubah
+```
+
+### Environment Variable Opsional (`local-dashboard/server.py`)
+| Variabel | Default | Fungsi |
+| :--- | :--- | :--- |
+| `DASH_HOST` | `127.0.0.1` | Alamat bind HTTP server |
+| `DASH_PORT` | `8080` | Port HTTP server |
+| `POLL_INTERVAL` | `5` | Interval polling node live (detik, min `2`) |
+| `DNS_POLL_TIMEOUT` | `4.0` | Timeout HTTP / command per node (detik) |
+| `NODES_CONFIG` | `local-dashboard/nodes.json` | Path file konfigurasi node JSON |
+| `DB_PATH` | `local-dashboard/metrics.db` | Path file SQLite histori |
+| `DNS_AGENT_TOKEN` | *(kosong)* | Token global header `X-Auth-Token` untuk agent |
+| `DNSDIST_API_KEY` | *(kosong)* | API Key global header `X-API-Key` untuk dnsdist |
+| `UNBOUND_CONTROL` | `unbound-control` | Path binary `unbound-control` untuk `unbound_local` |
+| `UNBOUND_CONF` | *(kosong)* | Path `unbound.conf` opsional (`-c`) |
+
+Alternatif tanpa `nodes.json`: set `DNSDIST1_URL`, `UNBOUND1_URL`, `UNBOUND2_URL`, `BIND1_URL`, atau `BIND2_URL`. Untuk menjalankan preview lokal (macOS/Linux) dalam mode demo:
 ```bash
 python3 local-dashboard/server.py
-# Buka http://127.0.0.1:8080 (tampilan klasik tersedia di /classic)
 ```
-Untuk menghubungkan preview lokal ke agent/dnsdist asli, set environment variable seperti `UNBOUND1_URL`, `BIND1_URL`, `DNSDIST1_URL`, `DNS_AGENT_TOKEN`, dan `DNSDIST_API_KEY`.
 
-## Konfigurasi Token & API Key Produksi (`/etc/default/unbound-graph`)
-```bash
-DNSDIST_API_KEY="isi-api-key-dnsdist-yang-kuat"
-DNS_AGENT_TOKEN="isi-token-agent-jika-diaktifkan"
-```
-> Jika `DNS_AGENT_TOKEN` diset pada agent (`unbound-agent.py` / `bind-agent.py`), `unbound-graph.sh` otomatis mengirim header `X-Auth-Token`.
+### Endpoint HTTP (`local-dashboard/server.py`)
+- `/` — Grafana-style live dashboard
+- `/classic` — tampilan klasik MRTG (`server/index.html`)
+- `/api/metrics?range=15m|1h|6h|24h|7d|30d` — data *time-series* cluster + host
+- `/api/nodes` — status koneksi, format terdeteksi, error terakhir, dan jumlah sampel SQLite
+- `/status.json` (alias `/api/status`) — ringkasan status node (kompatibel skema `unbound-graph.sh`)
+- `/health` — health check server
 
-## Instalasi / Update Cepat (Ubuntu/Debian)
+---
+
+## Instalasi Mode Klasik RRDtool (Ubuntu/Debian)
 ```bash
 # Server monitoring utama
 sudo bash install.sh server
@@ -64,7 +148,14 @@ sudo bash install.sh agent-unbound
 sudo bash install.sh agent-bind
 ```
 
-## Cron Server Utama
+### Konfigurasi Token & API Key (`/etc/default/unbound-graph`)
+```bash
+DNSDIST_API_KEY="isi-api-key-dnsdist-yang-kuat"
+DNS_AGENT_TOKEN="isi-token-agent-jika-diaktifkan"
+```
+> Jika `DNS_AGENT_TOKEN` diset pada agent (`unbound-agent.py` / `bind-agent.py`), `unbound-graph.sh` otomatis mengirim header `X-Auth-Token`.
+
+### Cron Server Utama
 ```cron
 */5 * * * * /usr/local/bin/unbound-graph.sh
 ```
@@ -83,5 +174,8 @@ sudo bash install.sh agent-bind
   sysrc dns_agent_enable="YES" && service dns_agent start
   ```
 
-## Catatan Unbound Lokal (`dns1`)
-Pastikan `extended-statistics: yes`, `statistics-cumulative: yes`, dan blok `remote-control:` aktif di `/etc/unbound/unbound.conf`, lalu uji dengan `sudo unbound-control stats_noreset | head -n 20`.
+## Catatan Konfigurasi & Keamanan
+- **Unbound lokal (`unbound1`)**: pastikan `extended-statistics: yes`, `statistics-cumulative: yes`, dan blok `remote-control:` aktif di `/etc/unbound/unbound.conf`.
+- **DNSdist lokal (`dnsdist1`)**: pastikan `webserver("127.0.0.1:8083")` aktif dan **ganti `apiKey` default** (`GantiAPIKeyKuat`) dengan string acak yang kuat di `/etc/dnsdist/dnsdist.conf` serta `nodes.json` / `/etc/default/unbound-graph`.
+- **Counter BIND9**: pada beberapa versi BIND9 (`statistics-channels`), `CacheHits` menghitung lookup RRset internal sehingga rasio cache dapat terbaca mendekati `100%` dibanding `total_queries`.
+- **File lokal yang di-ignore Git**: `local-dashboard/nodes.json` dan `local-dashboard/metrics.db*` sudah masuk `.gitignore` agar kredensial dan database lokal tidak ikut ter-commit.
