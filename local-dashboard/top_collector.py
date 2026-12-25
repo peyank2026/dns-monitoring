@@ -8,14 +8,16 @@ By default (`DNSDIST_TOP_ENABLED=on_demand`), NO background polling runs:
 "Start Live Trace" on the Clients & Domains tab.
 """
 
+from concurrent.futures import ThreadPoolExecutor, wait as futures_wait
 import os
 import random
 import re
 import shlex
+import socket
 import subprocess
 import threading
 import time
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 DNSDIST_CLI = os.environ.get("DNSDIST_CLI", "dnsdist").strip() or "dnsdist"
 DNSDIST_CONF = os.environ.get("DNSDIST_CONF", "").strip()
@@ -23,6 +25,92 @@ DNSDIST_TOP_LIMIT = max(5, min(100, int(os.environ.get("DNSDIST_TOP_LIMIT", "20"
 DNSDIST_GREP_LIMIT = max(10, min(200, int(os.environ.get("DNSDIST_GREP_LIMIT", "60"))))
 DNSDIST_TOP_INTERVAL = max(5, int(os.environ.get("DNSDIST_TOP_INTERVAL", "15")))
 DNSDIST_TOP_TIMEOUT = float(os.environ.get("DNSDIST_TOP_TIMEOUT", "4.0"))
+
+_DNS_CACHE: Dict[str, Tuple[float, str]] = {}
+_DNS_CACHE_LOCK = threading.Lock()
+_DNS_CACHE_TTL = 300.0
+
+
+def _cache_get(key: str) -> Optional[str]:
+    now = time.time()
+    with _DNS_CACHE_LOCK:
+        entry = _DNS_CACHE.get(key)
+        if entry and entry[0] > now:
+            return entry[1]
+    return None
+
+
+def _cache_set(key: str, val: str):
+    now = time.time()
+    with _DNS_CACHE_LOCK:
+        if len(_DNS_CACHE) > 2000:
+            _DNS_CACHE.clear()
+        _DNS_CACHE[key] = (now + _DNS_CACHE_TTL, val)
+
+
+def _resolve_ptr(ip: str) -> str:
+    clean = _strip_port(ip)
+    ck = f"ptr:{clean}"
+    cached = _cache_get(ck)
+    if cached is not None:
+        return cached
+    try:
+        host, _, _ = socket.gethostbyaddr(clean)
+        res = host.rstrip(".")
+    except Exception:
+        res = ""
+    _cache_set(ck, res)
+    return res
+
+
+def _resolve_domain_ips(domain: str) -> str:
+    clean = domain.strip().rstrip(".")
+    if not clean or clean == "-" or clean.endswith(".arpa"):
+        return ""
+    ck = f"dom:{clean}"
+    cached = _cache_get(ck)
+    if cached is not None:
+        return cached
+    try:
+        infos = socket.getaddrinfo(clean, None, proto=socket.IPPROTO_TCP)
+        ips: List[str] = []
+        for info in infos:
+            addr = info[4][0]
+            if addr not in ips:
+                ips.append(addr)
+            if len(ips) >= 2:
+                break
+        res = ", ".join(ips)
+    except Exception:
+        res = ""
+    _cache_set(ck, res)
+    return res
+
+
+def _enrich_dns_resolutions(snap: dict):
+    """Best-effort parallel PTR (for client IPs) and A/AAAA (for domains), capped at 1.5s."""
+    tasks = []
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        for row in snap.get("top_clients", []):
+            ip = row.get("key", "")
+            if ip:
+                tasks.append((row, pool.submit(_resolve_ptr, ip)))
+        for list_key in ("top_queries", "top_nxdomain", "top_servfail"):
+            for row in snap.get(list_key, []):
+                dom = row.get("key", "")
+                if dom:
+                    tasks.append((row, pool.submit(_resolve_domain_ips, dom)))
+        if not tasks:
+            return
+        futures_wait([f for _, f in tasks], timeout=1.5)
+        for row, fut in tasks:
+            if fut.done() and not fut.cancelled():
+                try:
+                    val = fut.result()
+                    if val:
+                        row["resolved"] = val
+                except Exception:
+                    pass
 DNSDIST_TOP_ENABLED = os.environ.get("DNSDIST_TOP_ENABLED", "on_demand").strip().lower()
 
 _TOP_LINE_RE = re.compile(r'^\s*(\d+)\s+(\S+)\s+(\d+)\s+([\d.]+)%?\s*$')
@@ -362,7 +450,7 @@ class TopCollector:
             "recent_queries": recent,
         }
 
-    def capture_now(self, query_filter: str = "", grep_limit: int = DNSDIST_GREP_LIMIT, top_limit: int = DNSDIST_TOP_LIMIT, trace_only: bool = False) -> dict:
+    def capture_now(self, query_filter: str = "", grep_limit: int = DNSDIST_GREP_LIMIT, top_limit: int = DNSDIST_TOP_LIMIT, trace_only: bool = False, resolve: bool = False) -> dict:
         if not self.enabled:
             return self.get()
         # Prevent overlapping subprocess bursts (1s minimum cooldown)
@@ -375,6 +463,8 @@ class TopCollector:
                 if self.is_live_mode
                 else _make_simulated_top(sanitize_grep_filter(query_filter), grep_limit, top_limit)
             )
+            if resolve and not trace_only and snap.get("available"):
+                _enrich_dns_resolutions(snap)
             self.last_capture_ts = time.time()
             with self.lock:
                 self.data = snap

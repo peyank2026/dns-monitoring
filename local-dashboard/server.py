@@ -1225,6 +1225,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 return
             do_refresh = qs.get("refresh", ["0"])[0] == "1"
             trace_only = qs.get("trace", ["0"])[0] == "1"
+            resolve_dns = qs.get("resolve", ["0"])[0] == "1"
             q_filter = qs.get("q", [""])[0]
             try:
                 g_limit = int(qs.get("limit", ["60"])[0])
@@ -1235,7 +1236,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             except ValueError:
                 t_limit = 20
             if do_refresh or trace_only:
-                self._send_json(200, TOP.capture_now(q_filter, g_limit, t_limit, trace_only=trace_only))
+                self._send_json(200, TOP.capture_now(q_filter, g_limit, t_limit, trace_only=trace_only, resolve=resolve_dns))
             else:
                 self._send_json(200, TOP.get())
             return

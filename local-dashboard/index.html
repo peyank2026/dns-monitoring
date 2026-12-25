@@ -744,6 +744,7 @@ const state = {
   range: "24h",
   data: null,
   topData: null,
+  topResolve: true,
   ddosData: null,
   topFilter: "",
   topLimit: 60,
@@ -1712,7 +1713,8 @@ async function captureTopNow(includeTops = true) {
   try {
     const q = encodeURIComponent(state.topFilter.trim());
     const lim = encodeURIComponent(state.topLimit);
-    const qs = includeTops ? `refresh=1&q=${q}&limit=${lim}` : `trace=1&q=${q}&limit=${lim}`;
+    const resFlag = state.topResolve ? "1" : "0";
+    const qs = includeTops ? `refresh=1&q=${q}&limit=${lim}&resolve=${resFlag}` : `trace=1&q=${q}&limit=${lim}`;
     const res = await fetch(`api/top?${qs}&t=${Date.now()}`, { cache: "no-store" });
     if (res.ok) state.topData = await res.json();
   } catch (err) {
@@ -1761,7 +1763,7 @@ function stopTopTrace(rerender = true) {
 
 function rankTableHtml(rows, color, keyLabel) {
   const q = state.topFilter.trim().toLowerCase();
-  const filtered = q ? rows.filter(r => String(r.key).toLowerCase().includes(q)) : rows;
+  const filtered = q ? rows.filter(r => String(r.key).toLowerCase().includes(q) || String(r.resolved || "").toLowerCase().includes(q)) : rows;
   if (!filtered.length) {
     return `<div style="color:var(--text-muted);font-size:11.5px;padding:18px 6px;text-align:center;">Tidak ada data yang cocok</div>`;
   }
@@ -1769,10 +1771,11 @@ function rankTableHtml(rows, color, keyLabel) {
   const body = filtered.map(r => {
     const w = Math.max(2, (r.count / maxVal) * 100);
     const safeKey = escHtml(r.key);
+    const resolvedHtml = r.resolved ? `<div style="font-size:10.5px;color:var(--text-muted);font-family:var(--mono);">&rarr; ${escHtml(r.resolved)}</div>` : "";
     const jsKey = String(r.key).replace(/\\/g, "\\\\").replace(/'/g, "\\'");
     return `<tr class="clickable" onclick="setTopFilter('${jsKey}')" title="Klik untuk filter aktivitas">
       <td style="color:var(--text-muted);width:26px;">${r.rank}</td>
-      <td class="rank-key">${safeKey}</td>
+      <td class="rank-key">${safeKey}${resolvedHtml}</td>
       <td style="width:78px;"><div class="rank-bar-wrap"><div class="rank-bar-fill" style="width:${w.toFixed(1)}%;background:${color}"></div></div></td>
       <td class="rank-num">${fmtInt(r.count)}</td>
       <td class="rank-num" style="color:var(--text-muted);width:48px;">${Number(r.pct || 0).toFixed(1)}%</td>
@@ -1802,6 +1805,9 @@ function renderClientsView() {
           <option value="120" ${state.topLimit===120?"selected":""}>120 rows</option>
           <option value="200" ${state.topLimit===200?"selected":""}>200 rows</option>
         </select>
+        <label style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;color:var(--text);cursor:pointer;white-space:nowrap;" title="Resolve PTR untuk Client IP dan A/AAAA IP untuk Domain">
+          <input type="checkbox" ${state.topResolve ? "checked" : ""} onchange="state.topResolve=this.checked;" /> Resolve IP/PTR
+        </label>
         <button class="btn-capture" onclick="captureTopNow(true)">${state.topLoading ? "Capturing..." : "Capture Now"}</button>
         <button class="btn-trace ${state.topTracing ? "running" : ""}" onclick="toggleTopTrace()">${state.topTracing ? "&#9632; Stop Trace" : "&#9654; Start Live Trace"}</button>
         <button class="icon-btn" onclick="clearTopCapture()" title="Bersihkan hasil capture">Clear</button>
