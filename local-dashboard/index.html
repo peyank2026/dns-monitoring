@@ -1,0 +1,1636 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DNS Cluster Monitoring — Grafana Style</title>
+<style>
+:root {
+  --bg-canvas: #111217;
+  --bg-panel: #181b1f;
+  --bg-panel-hover: #1e2228;
+  --bg-topbar: #14161b;
+  --bg-sidebar: #14161b;
+  --bg-control: #22252b;
+  --border: #2c3235;
+  --border-strong: #3d434a;
+  --text: #d8d9da;
+  --text-strong: #f4f5f6;
+  --text-muted: #8e949c;
+  --green: #73bf69;
+  --green-dim: rgba(115, 191, 105, 0.22);
+  --blue: #5794f2;
+  --blue-dim: rgba(87, 148, 242, 0.22);
+  --cyan: #56c2d6;
+  --yellow: #fade2a;
+  --orange: #ff9830;
+  --orange-dim: rgba(255, 152, 48, 0.22);
+  --red: #f2495c;
+  --red-dim: rgba(242, 73, 92, 0.22);
+  --purple: #b877d9;
+  --font: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; }
+body {
+  background: var(--bg-canvas);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 13px;
+  display: flex;
+  overflow-x: hidden;
+}
+
+/* Sidebar */
+.sidebar {
+  width: 268px;
+  background: var(--bg-sidebar);
+  border-right: 1px solid var(--border);
+  position: fixed;
+  inset: 0 auto 0 0;
+  display: flex;
+  flex-direction: column;
+  z-index: 100;
+  transition: transform 0.2s ease;
+}
+.brand {
+  height: 52px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.brand-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  background: linear-gradient(135deg, #ff780a 0%, #f2495c 100%);
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-weight: 800;
+  font-size: 13px;
+  flex-shrink: 0;
+}
+.brand-title { font-weight: 600; font-size: 13.5px; color: var(--text-strong); line-height: 1.15; }
+.brand-sub { font-size: 10.5px; color: var(--text-muted); }
+
+.nav {
+  flex: 1;
+  overflow-y: auto;
+  padding: 10px 8px;
+}
+.nav-section {
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+  padding: 12px 10px 6px;
+}
+.nav-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+  color: var(--text);
+  margin-bottom: 2px;
+  border: 1px solid transparent;
+  transition: background 0.12s, border-color 0.12s;
+}
+.nav-item:hover { background: var(--bg-panel-hover); }
+.nav-item.active {
+  background: rgba(87, 148, 242, 0.13);
+  border-color: rgba(87, 148, 242, 0.35);
+  color: var(--text-strong);
+}
+.nav-item-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.nav-item-name { font-size: 12.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nav-item-sub { font-size: 10px; color: var(--text-muted); font-family: var(--mono); }
+.dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+.dot.online { background: var(--green); box-shadow: 0 0 6px rgba(115, 191, 105, 0.65); }
+.dot.offline { background: var(--red); }
+.dot.info { background: var(--blue); }
+.nav-metric { font-family: var(--mono); font-size: 11px; color: var(--green); flex-shrink: 0; }
+
+.sidebar-footer {
+  padding: 12px 14px;
+  border-top: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--text-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.sidebar-footer a { color: var(--blue); text-decoration: none; }
+.sidebar-footer a:hover { text-decoration: underline; }
+
+/* Main */
+.main {
+  margin-left: 268px;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.topbar {
+  height: 52px;
+  background: var(--bg-topbar);
+  border-bottom: 1px solid var(--border);
+  padding: 0 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  position: sticky;
+  top: 0;
+  z-index: 90;
+}
+.topbar-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.menu-btn {
+  display: none;
+  background: var(--bg-control);
+  border: 1px solid var(--border);
+  color: var(--text);
+  padding: 4px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 15px;
+}
+.breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.breadcrumb strong { color: var(--text-strong); font-weight: 600; }
+
+.topbar-right { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; }
+.pill {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 3px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  border: 1px solid;
+  white-space: nowrap;
+}
+.pill.demo { color: var(--orange); background: rgba(255, 152, 48, 0.12); border-color: rgba(255, 152, 48, 0.4); }
+.pill.live { color: var(--green); background: rgba(115, 191, 105, 0.12); border-color: rgba(115, 191, 105, 0.4); }
+
+.ctrl-group {
+  display: flex;
+  align-items: center;
+  background: var(--bg-control);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.ctrl-btn {
+  background: transparent;
+  border: none;
+  border-right: 1px solid var(--border);
+  color: var(--text);
+  padding: 5px 9px;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.1s;
+}
+.ctrl-btn:last-child { border-right: none; }
+.ctrl-btn:hover { background: #2c313a; color: var(--text-strong); }
+.ctrl-btn.active { background: var(--blue); color: #fff; font-weight: 600; }
+
+select.ctrl-select, button.icon-btn {
+  background: var(--bg-control);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 4px;
+  padding: 5px 8px;
+  font-size: 11.5px;
+  cursor: pointer;
+  height: 28px;
+}
+button.icon-btn:hover, select.ctrl-select:hover { border-color: var(--border-strong); color: var(--text-strong); }
+
+/* Dashboard Content */
+.content {
+  padding: 12px 14px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 1720px;
+  width: 100%;
+}
+
+.row-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  padding: 4px 2px 0;
+  user-select: none;
+}
+.row-header span.row-meta { color: var(--text-muted); font-weight: 400; font-size: 11px; margin-left: auto; }
+
+/* Notice banner */
+.demo-banner {
+  background: rgba(255, 152, 48, 0.08);
+  border: 1px solid rgba(255, 152, 48, 0.28);
+  border-radius: 4px;
+  padding: 7px 12px;
+  font-size: 11.5px;
+  color: #f3c898;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.demo-banner code { font-family: var(--mono); background: rgba(0,0,0,0.3); padding: 1px 5px; border-radius: 3px; font-size: 11px; }
+
+/* Grids */
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 10px;
+}
+.grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.grid-1-2 {
+  display: grid;
+  grid-template-columns: minmax(290px, 340px) minmax(0, 1fr);
+  gap: 10px;
+}
+
+/* Grafana Panel */
+.panel {
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  position: relative;
+}
+.panel:hover { border-color: var(--border-strong); }
+.panel-head {
+  padding: 7px 11px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 32px;
+}
+.panel-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-strong);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.panel-badge {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: var(--bg-control);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+  font-family: var(--mono);
+}
+.panel-badge.online { color: var(--green); border-color: rgba(115,191,105,0.4); background: rgba(115,191,105,0.1); }
+.panel-badge.offline { color: var(--red); border-color: rgba(242,73,92,0.45); background: rgba(242,73,92,0.12); }
+.node-error-note { font-size: 11px; color: var(--red); background: rgba(242,73,92,0.08); border: 1px solid rgba(242,73,92,0.28); border-radius: 3px; padding: 5px 8px; margin-top: 6px; font-family: var(--mono); }
+.panel-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.panel-action-btn {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 2px 5px;
+  border-radius: 3px;
+  font-size: 11px;
+}
+.panel-action-btn:hover { background: var(--bg-control); color: var(--text-strong); }
+
+.panel-body {
+  padding: 4px 10px 8px;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* KPI Stat Panel */
+.kpi-card {
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 10px 12px 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  min-height: 98px;
+  position: relative;
+}
+.kpi-label {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.kpi-val {
+  font-size: 26px;
+  font-weight: 700;
+  font-family: var(--font);
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  color: var(--text-strong);
+}
+.kpi-val small { font-size: 13px; font-weight: 500; color: var(--text-muted); margin-left: 3px; }
+.kpi-sub { font-size: 10.5px; color: var(--text-muted); margin-top: 3px; margin-bottom: 6px; font-family: var(--mono); }
+.kpi-spark { width: calc(100% + 24px); margin: auto -12px 0; height: 28px; display: block; }
+
+/* Chart canvas wrapper */
+.chart-wrap {
+  position: relative;
+  width: 100%;
+  height: 190px;
+}
+.chart-wrap.tall { height: 230px; }
+.chart-wrap.compact { height: 155px; }
+.chart-wrap canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* Grafana Legend Table */
+.legend-table {
+  margin-top: 4px;
+  border-top: 1px solid rgba(255,255,255,0.04);
+  padding-top: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+}
+.legend-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  gap: 10px;
+  align-items: center;
+  padding: 1.5px 4px;
+  border-radius: 2px;
+  cursor: pointer;
+  color: var(--text);
+}
+.legend-row:hover { background: rgba(255,255,255,0.05); }
+.legend-row.muted { opacity: 0.35; }
+.legend-head {
+  color: var(--text-muted);
+  cursor: default;
+  font-size: 9.5px;
+  text-transform: uppercase;
+  padding-bottom: 2px;
+}
+.legend-head:hover { background: transparent; }
+.legend-name { display: flex; align-items: center; gap: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-family: var(--font); font-size: 11px; }
+.legend-swatch { width: 10px; height: 3px; border-radius: 1px; flex-shrink: 0; }
+.legend-num { text-align: right; color: var(--text-strong); min-width: 52px; }
+
+/* Node overview mini footer */
+.node-mini-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+.mini-stat {
+  background: rgba(255,255,255,0.025);
+  border-radius: 3px;
+  padding: 4px 7px;
+}
+.mini-stat-k { font-size: 9.5px; color: var(--text-muted); text-transform: uppercase; }
+.mini-stat-v { font-size: 12px; font-weight: 600; font-family: var(--mono); color: var(--text-strong); margin-top: 1px; }
+
+/* Donut gauge */
+.gauge-box {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 6px 6px;
+}
+.donut-wrap { position: relative; width: 124px; height: 124px; flex-shrink: 0; }
+.donut-wrap svg { width: 124px; height: 124px; transform: rotate(-90deg); }
+.donut-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.donut-pct { font-size: 22px; font-weight: 700; font-family: var(--mono); line-height: 1; }
+.donut-sub { font-size: 10px; color: var(--text-muted); margin-top: 3px; text-transform: uppercase; }
+.gauge-legend { flex: 1; display: flex; flex-direction: column; gap: 7px; font-size: 12px; }
+.gauge-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.gauge-row span.label { display: flex; align-items: center; gap: 6px; color: var(--text-muted); }
+.gauge-row strong { font-family: var(--mono); color: var(--text-strong); }
+
+/* Horizontal bar breakdown */
+.bar-list { display: flex; flex-direction: column; gap: 7px; padding: 4px 2px; }
+.bar-item { display: flex; flex-direction: column; gap: 3px; }
+.bar-item-top { display: flex; justify-content: space-between; font-size: 11px; }
+.bar-item-top .name { color: var(--text); font-weight: 500; }
+.bar-item-top .val { font-family: var(--mono); color: var(--text-strong); }
+.bar-bg { width: 100%; height: 7px; background: #262930; border-radius: 2px; overflow: hidden; }
+.bar-fg { height: 100%; border-radius: 2px; transition: width 0.3s ease; }
+
+/* Node detail stat tiles */
+.detail-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.tile {
+  background: rgba(255,255,255,0.025);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.tile-k { font-size: 10.5px; color: var(--text-muted); text-transform: uppercase; font-weight: 600; }
+.tile-v { font-size: 20px; font-weight: 700; font-family: var(--mono); color: var(--text-strong); }
+.tile-sub { font-size: 11px; color: var(--text-muted); font-family: var(--mono); }
+
+/* Tooltip */
+#tooltip {
+  position: fixed;
+  pointer-events: none;
+  z-index: 9999;
+  background: rgba(20, 22, 27, 0.96);
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  padding: 8px 10px;
+  min-width: 190px;
+  box-shadow: 0 8px 24px rgba(0,0,0,0.55);
+  font-size: 11px;
+  display: none;
+}
+.tt-time { font-family: var(--mono); color: var(--text-strong); font-weight: 600; margin-bottom: 5px; padding-bottom: 4px; border-bottom: 1px solid var(--border); }
+.tt-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 1.5px 0; }
+.tt-left { display: flex; align-items: center; gap: 6px; color: var(--text); }
+.tt-val { font-family: var(--mono); font-weight: 600; color: var(--text-strong); }
+
+/* Fullscreen modal */
+.modal {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  background: rgba(9, 10, 14, 0.92);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+.modal.open { display: flex; }
+.modal-card {
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  width: min(1280px, 96vw);
+  padding: 12px 16px 16px;
+}
+.modal-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 10px;
+}
+.modal-head h3 { font-size: 14px; color: var(--text-strong); }
+.modal-close { background: var(--bg-control); border: 1px solid var(--border); color: var(--text); padding: 4px 10px; border-radius: 4px; cursor: pointer; }
+.modal-chart-wrap { height: 420px; position: relative; }
+
+@media (max-width: 1280px) {
+  .kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .detail-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 1020px) {
+  .grid-2, .grid-3, .grid-1-2 { grid-template-columns: 1fr; }
+}
+@media (max-width: 820px) {
+  .sidebar { transform: translateX(-100%); }
+  .sidebar.open { transform: translateX(0); }
+  .main { margin-left: 0; }
+  .menu-btn { display: inline-block; }
+  .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ctrl-group .ctrl-btn.hide-sm { display: none; }
+  .pill.hide-sm { display: none; }
+}
+</style>
+</head>
+<body>
+
+<aside class="sidebar" id="sidebar">
+  <div class="brand">
+    <div class="brand-icon">G</div>
+    <div>
+      <div class="brand-title">DNS Monitor</div>
+      <div class="brand-sub">Cluster Metrics &bull; Localhost</div>
+    </div>
+  </div>
+  <nav class="nav" id="navList"></nav>
+  <div class="sidebar-footer">
+    <div>Sync: <span id="lastSync" style="color:var(--text-strong);font-family:var(--mono);">-</span></div>
+    <div>View klasik MRTG: <a href="/classic" target="_blank">/classic</a></div>
+    <div>Status JSON: <a href="/status.json" target="_blank">/status.json</a></div>
+  <div>Nodes API: <a href="/api/nodes" target="_blank">/api/nodes</a></div>
+  </div>
+</aside>
+
+<div class="main">
+  <header class="topbar">
+    <div class="topbar-left">
+      <button class="menu-btn" onclick="document.getElementById('sidebar').classList.toggle('open')">&#9776;</button>
+      <div class="breadcrumb">
+        <span>DNS Cluster</span>
+        <span>/</span>
+        <strong id="crumbView">Overview (All Nodes)</strong>
+      </div>
+    </div>
+    <div class="topbar-right">
+      <span id="modeBadge" class="pill demo hide-sm">SIMULATED DEMO</span>
+      <span id="hostBadge" class="pill live hide-sm">HOST LIVE</span>
+      <div class="ctrl-group" id="rangeButtons">
+        <button class="ctrl-btn hide-sm" data-range="15m">15m</button>
+        <button class="ctrl-btn" data-range="1h">1h</button>
+        <button class="ctrl-btn hide-sm" data-range="6h">6h</button>
+        <button class="ctrl-btn active" data-range="24h">24h</button>
+        <button class="ctrl-btn" data-range="7d">7d</button>
+        <button class="ctrl-btn" data-range="30d">30d</button>
+      </div>
+      <select class="ctrl-select" id="refreshSelect" title="Auto-refresh interval">
+        <option value="0">Off</option>
+        <option value="5000" selected>5s</option>
+        <option value="15000">15s</option>
+        <option value="60000">1m</option>
+      </select>
+      <button class="icon-btn" onclick="fetchAndRender()" title="Refresh now">&#8635;</button>
+    </div>
+  </header>
+
+  <main class="content" id="dashboardContent">
+    <div style="color:var(--text-muted);padding:32px;text-align:center;">Memuat metrik DNS cluster...</div>
+  </main>
+</div>
+
+<div id="tooltip"></div>
+
+<div class="modal" id="zoomModal" onclick="if(event.target===this) closeZoom()">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h3 id="modalTitle">Panel Detail</h3>
+      <button class="modal-close" onclick="closeZoom()">Tutup (Esc)</button>
+    </div>
+    <div class="modal-chart-wrap"><canvas id="modalCanvas"></canvas></div>
+    <div class="legend-table" id="modalLegend"></div>
+  </div>
+</div>
+
+<script>
+const state = {
+  view: "overview", // overview | system | dnsdist1 | unbound1 | ...
+  range: "24h",
+  data: null,
+  timer: null,
+  hiddenSeries: {}, // chartId -> Set(seriesKey)
+  charts: {},       // chartId -> chartConfig
+};
+
+const PALETTE = {
+  green: "#73bf69",
+  greenFill: "rgba(115, 191, 105, 0.24)",
+  red: "#f2495c",
+  redFill: "rgba(242, 73, 92, 0.22)",
+  blue: "#5794f2",
+  blueFill: "rgba(87, 148, 242, 0.20)",
+  cyan: "#56c2d6",
+  cyanFill: "rgba(86, 194, 214, 0.16)",
+  orange: "#ff9830",
+  orangeFill: "rgba(255, 152, 48, 0.22)",
+  yellow: "#fade2a",
+  purple: "#b877d9",
+  purpleFill: "rgba(184, 119, 217, 0.22)",
+};
+
+/* Formatting helpers */
+function fmtNum(v, d = 1) {
+  if (v === null || v === undefined || isNaN(v)) return "-";
+  const n = Number(v);
+  if (Math.abs(n) >= 1e6) return (n / 1e6).toFixed(2) + "M";
+  if (Math.abs(n) >= 1e3) return (n / 1e3).toFixed(1) + "k";
+  return n.toFixed(d);
+}
+function fmtInt(v) {
+  if (v === null || v === undefined || isNaN(v)) return "-";
+  const n = Number(v);
+  if (n >= 1e9) return (n / 1e9).toFixed(2) + "B";
+  if (n >= 1e6) return (n / 1e6).toFixed(2) + "M";
+  if (n >= 1e3) return (n / 1e3).toFixed(1) + "k";
+  return Math.round(n).toString();
+}
+function fmtBps(v, compact = false) {
+  const n = Number(v || 0);
+  if (n >= 1e9) return (n / 1e9).toFixed(compact ? 1 : 2) + (compact ? "Gb" : " Gbps");
+  if (n >= 1e6) return (n / 1e6).toFixed(compact ? 1 : 2) + (compact ? "Mb" : " Mbps");
+  if (n >= 1e3) return (n / 1e3).toFixed(compact ? 0 : 1) + (compact ? "Kb" : " Kbps");
+  return Math.round(n) + (compact ? "b" : " bps");
+}
+function fmtMB(v, compact = false) {
+  const n = Number(v || 0);
+  if (n >= 1024) return (n / 1024).toFixed(compact ? (n % 1024 === 0 ? 0 : 1) : 2) + (compact ? "G" : " GB");
+  return n.toFixed(0) + (compact ? "M" : " MB");
+}
+function fmtUptime(sec) {
+  if (sec === null || sec === undefined || isNaN(sec)) return "-";
+  let s = Math.floor(sec);
+  const d = Math.floor(s / 86400); s %= 86400;
+  const h = Math.floor(s / 3600); s %= 3600;
+  const m = Math.floor(s / 60);
+  if (d > 0) return `${d}d ${h}h ${m}m`;
+  if (h > 0) return `${h}h ${m}m`;
+  return `${m}m`;
+}
+function fmtTimeTick(ts, range, spanSec = 9999) {
+  const d = new Date(ts * 1000);
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  const ss = String(d.getSeconds()).padStart(2, "0");
+  if (range === "7d" || range === "30d") {
+    return `${d.getDate()}/${d.getMonth() + 1} ${hh}:${mm}`;
+  }
+  if (spanSec > 0 && spanSec < 240) {
+    return `${hh}:${mm}:${ss}`;
+  }
+  return `${hh}:${mm}`;
+}
+function fmtTimeFull(ts) {
+  const d = new Date(ts * 1000);
+  return d.toLocaleString("id-ID", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+function pctColor(pct, warn = 65, crit = 85, invert = false) {
+  if (invert) {
+    if (pct >= 80) return PALETTE.green;
+    if (pct >= 65) return PALETTE.orange;
+    return PALETTE.red;
+  }
+  if (pct >= crit) return PALETTE.red;
+  if (pct >= warn) return PALETTE.orange;
+  return PALETTE.green;
+}
+
+/* Sidebar */
+function renderSidebar() {
+  const d = state.data;
+  if (!d) return;
+  const nav = document.getElementById("navList");
+  const items = [
+    `<div class="nav-section">Cluster</div>`,
+    `<div class="nav-item ${state.view === "overview" ? "active" : ""}" onclick="setView('overview')">
+      <div class="nav-item-left"><span class="dot online"></span><div><div class="nav-item-name">Overview (All Nodes)</div><div class="nav-item-sub">${d.cluster.nodes_online}/${d.cluster.nodes_total} online</div></div></div>
+      <div class="nav-metric">${fmtNum(d.cluster.total_qps, 0)}</div>
+    </div>`,
+    `<div class="nav-section">DNS Resolvers (${d.nodes.length})</div>`,
+  ];
+  d.nodes.forEach(n => {
+    const active = state.view === n.id ? "active" : "";
+    const hr = n.latest.hit_ratio;
+    items.push(`<div class="nav-item ${active}" onclick="setView('${n.id}')">
+      <div class="nav-item-left">
+        <span class="dot ${n.online ? "online" : "offline"}"></span>
+        <div style="min-width:0">
+          <div class="nav-item-name">${n.name}</div>
+          <div class="nav-item-sub">${n.engine} &bull; ${n.os}</div>
+        </div>
+      </div>
+      <div class="nav-metric" style="color:${pctColor(hr, 0, 0, true)}">${hr.toFixed(1)}%</div>
+    </div>`);
+  });
+  items.push(`<div class="nav-section">Infrastructure</div>`);
+  items.push(`<div class="nav-item ${state.view === "system" ? "active" : ""}" onclick="setView('system')">
+    <div class="nav-item-left"><span class="dot info"></span><div><div class="nav-item-name">System &amp; Network</div><div class="nav-item-sub">${d.host.latest.os}</div></div></div>
+    <div class="nav-metric" style="color:${pctColor(d.host.latest.cpu_pct)}">${d.host.latest.cpu_pct.toFixed(0)}%</div>
+  </div>`);
+  nav.innerHTML = items.join("");
+}
+
+function setView(view) {
+  state.view = view;
+  const d = state.data;
+  let label = "Overview (All Nodes)";
+  if (view === "system") label = "System & Network (Local Host)";
+  else if (d) {
+    const found = d.nodes.find(x => x.id === view);
+    if (found) label = found.title;
+  }
+  document.getElementById("crumbView").textContent = label;
+  if (window.innerWidth <= 820) document.getElementById("sidebar").classList.remove("open");
+  window.scrollTo({ top: 0, behavior: "instant" });
+  renderDashboard();
+  renderSidebar();
+}
+
+/* Sparkline canvas */
+function drawSparkline(canvas, values, color) {
+  if (!canvas || !values || values.length < 2) return;
+  const dpr = window.devicePixelRatio || 1;
+  const rect = canvas.getBoundingClientRect();
+  if (rect.width === 0 || rect.height === 0) return;
+  canvas.width = Math.round(rect.width * dpr);
+  canvas.height = Math.round(rect.height * dpr);
+  const ctx = canvas.getContext("2d");
+  ctx.scale(dpr, dpr);
+  const w = rect.width, h = rect.height;
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const span = (max - min) || 1;
+  ctx.beginPath();
+  values.forEach((v, i) => {
+    const x = (i / (values.length - 1)) * w;
+    const y = h - 2 - ((v - min) / span) * (h - 5);
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  });
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+  ctx.lineTo(w, h);
+  ctx.lineTo(0, h);
+  ctx.closePath();
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0, color + "44");
+  grad.addColorStop(1, color + "05");
+  ctx.fillStyle = grad;
+  ctx.fill();
+}
+
+/* Reusable Grafana Time-Series Chart Engine */
+function calcStats(arr) {
+  if (!arr.length) return { cur: 0, avg: 0, max: 0 };
+  let sum = 0, max = -Infinity;
+  for (const v of arr) { sum += v; if (v > max) max = v; }
+  return { cur: arr[arr.length - 1], avg: sum / arr.length, max };
+}
+
+function drawChart(chartId, canvas, cfg, hoverIdx = -1) {
+  if (!canvas || !cfg) return;
+  const dpr = window.devicePixelRatio || 1;
+  const rect = canvas.getBoundingClientRect();
+  if (rect.width === 0 || rect.height === 0) return;
+  canvas.width = Math.round(rect.width * dpr);
+  canvas.height = Math.round(rect.height * dpr);
+  const ctx = canvas.getContext("2d");
+  ctx.scale(dpr, dpr);
+  const W = rect.width, H = rect.height;
+  if (!cfg.timestamps || cfg.timestamps.length < 1) {
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = "#8e949c";
+    ctx.font = "11px -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("Menunggu sampel data live (minimal 2 siklus poll)...", W / 2, H / 2);
+    return;
+  }
+  const padT = 10, padB = 22;
+  const hidden = state.hiddenSeries[chartId] || new Set();
+  const n = cfg.timestamps.length;
+
+  ctx.clearRect(0, 0, W, H);
+
+  // Determine Y scale for left and optional right axis
+  let maxL = 0;
+  let stackBase = new Array(n).fill(0);
+  const stackedSeries = cfg.series.filter(s => s.stack && !hidden.has(s.key));
+  stackedSeries.forEach(s => {
+    for (let i = 0; i < n; i++) stackBase[i] += Math.max(0, s.data[i] || 0);
+  });
+  if (stackedSeries.length) maxL = Math.max(...stackBase);
+
+  cfg.series.forEach(s => {
+    if (hidden.has(s.key) || s.stack || s.axis === "right") return;
+    for (let i = 0; i < n; i++) if ((s.data[i] || 0) > maxL) maxL = s.data[i];
+  });
+  if (cfg.yMax !== undefined) maxL = cfg.yMax;
+  else maxL = maxL > 0 ? maxL * 1.12 : 10;
+
+  let maxR = 1;
+  if (cfg.rightAxis) {
+    maxR = 0;
+    cfg.series.forEach(s => {
+      if (hidden.has(s.key) || s.axis !== "right") return;
+      for (let i = 0; i < n; i++) if ((s.data[i] || 0) > maxR) maxR = s.data[i];
+    });
+    maxR = maxR > 0 ? maxR * 1.2 : 1;
+  }
+
+  // Dynamic left/right padding based on measured Y-axis labels to prevent clipping
+  const yTicks = 4;
+  ctx.font = "10px ui-monospace, SFMono-Regular, Menlo, monospace";
+  let maxLabelW = 36;
+  const yLabels = [];
+  for (let t = 0; t <= yTicks; t++) {
+    const val = (maxL / yTicks) * t;
+    const lbl = cfg.yFormat ? cfg.yFormat(val, true) : fmtNum(val, val >= 100 ? 0 : 1);
+    yLabels.push({ val, lbl });
+    const lw = ctx.measureText(lbl).width;
+    if (lw > maxLabelW) maxLabelW = lw;
+  }
+  const padL = Math.ceil(maxLabelW + 12);
+  let padR = 14;
+  if (cfg.rightAxis) {
+    let maxRLblW = 24;
+    for (let t = 0; t <= yTicks; t++) {
+      const rw = ctx.measureText(((maxR / yTicks) * t).toFixed(1)).width;
+      if (rw > maxRLblW) maxRLblW = rw;
+    }
+    padR = Math.ceil(maxRLblW + 12);
+  }
+  cfg._padL = padL;
+  cfg._padR = padR;
+
+  const plotW = Math.max(10, W - padL - padR);
+  const plotH = Math.max(10, H - padT - padB);
+
+  const xAt = i => padL + (n === 1 ? 0 : (i / (n - 1)) * plotW);
+  const yAtL = v => padT + plotH - (Math.max(0, Math.min(maxL, v)) / maxL) * plotH;
+  const yAtR = v => padT + plotH - (Math.max(0, Math.min(maxR, v)) / maxR) * plotH;
+
+  // Grid lines & Y axis labels
+  ctx.textAlign = "right";
+  ctx.textBaseline = "middle";
+  for (let t = 0; t <= yTicks; t++) {
+    const { val, lbl } = yLabels[t];
+    const y = yAtL(val);
+    ctx.strokeStyle = t === 0 ? "#383e46" : "rgba(255,255,255,0.065)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(padL, y);
+    ctx.lineTo(padL + plotW, y);
+    ctx.stroke();
+    ctx.fillStyle = "#8e949c";
+    ctx.fillText(lbl, padL - 6, y);
+
+    if (cfg.rightAxis) {
+      const rv = (maxR / yTicks) * t;
+      ctx.textAlign = "left";
+      ctx.fillText(rv.toFixed(1), padL + plotW + 6, y);
+      ctx.textAlign = "right";
+    }
+  }
+
+  // Threshold lines
+  if (cfg.thresholds) {
+    cfg.thresholds.forEach(th => {
+      const y = yAtL(th.value);
+      ctx.save();
+      ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = th.color;
+      ctx.globalAlpha = 0.55;
+      ctx.beginPath();
+      ctx.moveTo(padL, y);
+      ctx.lineTo(padL + plotW, y);
+      ctx.stroke();
+      ctx.restore();
+    });
+  }
+
+  // X axis labels (align edge ticks inward to prevent clipping)
+  const spanSec = n > 1 ? (cfg.timestamps[n - 1] - cfg.timestamps[0]) : 0;
+  const xTicks = Math.min(6, Math.max(3, Math.floor(plotW / 110)));
+  ctx.textBaseline = "top";
+  ctx.fillStyle = "#8e949c";
+  for (let t = 0; t < xTicks; t++) {
+    const idx = Math.round((t / (xTicks - 1)) * (n - 1));
+    const x = xAt(idx);
+    if (t === 0) ctx.textAlign = "left";
+    else if (t === xTicks - 1) ctx.textAlign = "right";
+    else ctx.textAlign = "center";
+    ctx.fillText(fmtTimeTick(cfg.timestamps[idx], state.range, spanSec), x, padT + plotH + 6);
+  }
+  ctx.textAlign = "center";
+
+  // Stacked areas
+  let cumPrev = new Array(n).fill(0);
+  stackedSeries.forEach(s => {
+    const cumCur = cumPrev.map((v, i) => v + Math.max(0, s.data[i] || 0));
+    ctx.beginPath();
+    for (let i = 0; i < n; i++) {
+      const x = xAt(i), y = yAtL(cumCur[i]);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    for (let i = n - 1; i >= 0; i--) ctx.lineTo(xAt(i), yAtL(cumPrev[i]));
+    ctx.closePath();
+    ctx.fillStyle = s.fill || s.color + "38";
+    ctx.fill();
+
+    ctx.beginPath();
+    for (let i = 0; i < n; i++) {
+      const x = xAt(i), y = yAtL(cumCur[i]);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = s.color;
+    ctx.lineWidth = s.width || 1.4;
+    ctx.stroke();
+    cumPrev = cumCur;
+  });
+
+  // Non-stacked series
+  cfg.series.forEach(s => {
+    if (hidden.has(s.key) || s.stack) return;
+    const yFn = s.axis === "right" ? yAtR : yAtL;
+    if (s.fill) {
+      ctx.beginPath();
+      for (let i = 0; i < n; i++) {
+        const x = xAt(i), y = yFn(s.data[i] || 0);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.lineTo(xAt(n - 1), padT + plotH);
+      ctx.lineTo(xAt(0), padT + plotH);
+      ctx.closePath();
+      ctx.fillStyle = s.fill;
+      ctx.fill();
+    }
+    ctx.beginPath();
+    for (let i = 0; i < n; i++) {
+      const x = xAt(i), y = yFn(s.data[i] || 0);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = s.color;
+    ctx.lineWidth = s.width || 1.7;
+    if (s.dashed) ctx.setLineDash([4, 3]);
+    else ctx.setLineDash([]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  });
+
+  // Crosshair hover
+  if (hoverIdx >= 0 && hoverIdx < n) {
+    const cx = xAt(hoverIdx);
+    ctx.save();
+    ctx.strokeStyle = "rgba(255,255,255,0.45)";
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(cx, padT);
+    ctx.lineTo(cx, padT + plotH);
+    ctx.stroke();
+    ctx.restore();
+
+    let hCum = 0;
+    cfg.series.forEach(s => {
+      if (hidden.has(s.key)) return;
+      let val = s.data[hoverIdx] || 0;
+      let py;
+      if (s.stack) {
+        hCum += Math.max(0, val);
+        py = yAtL(hCum);
+      } else {
+        py = s.axis === "right" ? yAtR(val) : yAtL(val);
+      }
+      ctx.beginPath();
+      ctx.arc(cx, py, 3.5, 0, Math.PI * 2);
+      ctx.fillStyle = s.color;
+      ctx.fill();
+      ctx.strokeStyle = "#111217";
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    });
+  }
+}
+
+function attachChartHover(chartId, canvas, cfg) {
+  canvas.onmousemove = (e) => {
+    const rect = canvas.getBoundingClientRect();
+    const padL = cfg._padL || 54, padR = cfg._padR || 14;
+    const plotW = Math.max(10, rect.width - padL - padR);
+    const rel = (e.clientX - rect.left - padL) / plotW;
+    const n = cfg.timestamps.length;
+    if (rel < -0.02 || rel > 1.02 || n < 2) {
+      hideTooltip();
+      drawChart(chartId, canvas, cfg, -1);
+      return;
+    }
+    const idx = Math.max(0, Math.min(n - 1, Math.round(rel * (n - 1))));
+    drawChart(chartId, canvas, cfg, idx);
+    showTooltip(e.clientX, e.clientY, chartId, cfg, idx);
+  };
+  canvas.onmouseleave = () => {
+    hideTooltip();
+    drawChart(chartId, canvas, cfg, -1);
+  };
+}
+
+function showTooltip(mx, my, chartId, cfg, idx) {
+  const tt = document.getElementById("tooltip");
+  const hidden = state.hiddenSeries[chartId] || new Set();
+  const rows = cfg.series
+    .filter(s => !hidden.has(s.key))
+    .map(s => {
+      const v = s.data[idx];
+      const formatted = s.fmt ? s.fmt(v) : (cfg.vFormat ? cfg.vFormat(v) : fmtNum(v, 2));
+      return `<div class="tt-row"><span class="tt-left"><span class="legend-swatch" style="background:${s.color}"></span>${s.label}</span><span class="tt-val">${formatted}</span></div>`;
+    }).join("");
+  tt.innerHTML = `<div class="tt-time">${fmtTimeFull(cfg.timestamps[idx])}</div>${rows}`;
+  tt.style.display = "block";
+  const tw = tt.offsetWidth || 210;
+  const th = tt.offsetHeight || 110;
+  let left = mx + 14;
+  let top = my - 12;
+  if (left + tw > window.innerWidth - 10) left = mx - tw - 14;
+  if (top + th > window.innerHeight - 10) top = window.innerHeight - th - 10;
+  tt.style.left = Math.max(8, left) + "px";
+  tt.style.top = Math.max(8, top) + "px";
+}
+function hideTooltip() { document.getElementById("tooltip").style.display = "none"; }
+
+function toggleSeries(chartId, key) {
+  if (!state.hiddenSeries[chartId]) state.hiddenSeries[chartId] = new Set();
+  const set = state.hiddenSeries[chartId];
+  if (set.has(key)) set.delete(key); else set.add(key);
+  const cfg = state.charts[chartId];
+  const canvas = document.getElementById("cv-" + chartId);
+  if (cfg && canvas) drawChart(chartId, canvas, cfg, -1);
+  renderLegend(chartId, document.getElementById("lg-" + chartId), cfg);
+}
+
+function renderLegend(chartId, el, cfg) {
+  if (!el || !cfg) return;
+  const hidden = state.hiddenSeries[chartId] || new Set();
+  const rows = cfg.series.map(s => {
+    const st = calcStats(s.data);
+    const f = s.fmt ? s.fmt : (cfg.vFormat ? cfg.vFormat : v => fmtNum(v, 2));
+    return `<div class="legend-row ${hidden.has(s.key) ? "muted" : ""}" onclick="toggleSeries('${chartId}','${s.key}')">
+      <span class="legend-name"><span class="legend-swatch" style="background:${s.color}"></span>${s.label}</span>
+      <span class="legend-num">${f(st.cur)}</span>
+      <span class="legend-num">${f(st.avg)}</span>
+      <span class="legend-num">${f(st.max)}</span>
+    </div>`;
+  }).join("");
+  el.innerHTML = `<div class="legend-row legend-head"><span>Series</span><span class="legend-num">Cur</span><span class="legend-num">Avg</span><span class="legend-num">Max</span></div>${rows}`;
+}
+
+function panelHtml(chartId, title, opts = {}) {
+  const badge = opts.badge ? `<span class="panel-badge ${opts.badgeClass || ""}">${opts.badge}</span>` : "";
+  const extraBtn = opts.onOpenNode ? `<button class="panel-action-btn" onclick="setView('${opts.onOpenNode}')" title="Open node detail">Detail &rarr;</button>` : "";
+  return `<div class="panel">
+    <div class="panel-head">
+      <div class="panel-title">${title} ${badge}</div>
+      <div class="panel-actions">
+        ${extraBtn}
+        <button class="panel-action-btn" onclick="openZoom('${chartId}')" title="Fullscreen">&#x26F6;</button>
+      </div>
+    </div>
+    <div class="panel-body">
+      <div class="chart-wrap ${opts.size || ""}"><canvas id="cv-${chartId}"></canvas></div>
+      <div class="legend-table" id="lg-${chartId}"></div>
+      ${opts.footer || ""}
+    </div>
+  </div>`;
+}
+
+function registerChart(chartId, title, cfg) {
+  cfg.title = title;
+  state.charts[chartId] = cfg;
+  const cv = document.getElementById("cv-" + chartId);
+  const lg = document.getElementById("lg-" + chartId);
+  if (cv && lg) {
+    drawChart(chartId, cv, cfg, -1);
+    attachChartHover(chartId, cv, cfg);
+    renderLegend(chartId, lg, cfg);
+  }
+}
+
+/* Modal zoom */
+function openZoom(chartId) {
+  const cfg = state.charts[chartId];
+  if (!cfg) return;
+  document.getElementById("modalTitle").textContent = `${cfg.title} (${state.data.range_label})`;
+  document.getElementById("zoomModal").classList.add("open");
+  const cv = document.getElementById("modalCanvas");
+  const lg = document.getElementById("modalLegend");
+  setTimeout(() => {
+    drawChart(chartId, cv, cfg, -1);
+    attachChartHover(chartId, cv, cfg);
+    renderLegend(chartId, lg, cfg);
+  }, 15);
+}
+function closeZoom() {
+  document.getElementById("zoomModal").classList.remove("open");
+  hideTooltip();
+}
+document.addEventListener("keydown", e => { if (e.key === "Escape") closeZoom(); });
+
+/* Donut SVG helper */
+function donutHtml(pct, color, centerTitle, centerSub, legendRows) {
+  const r = 48, c = 2 * Math.PI * r;
+  const filled = Math.max(0, Math.min(100, pct)) / 100 * c;
+  return `<div class="gauge-box">
+    <div class="donut-wrap">
+      <svg viewBox="0 0 124 124">
+        <circle cx="62" cy="62" r="${r}" fill="none" stroke="#2c3235" stroke-width="12"></circle>
+        <circle cx="62" cy="62" r="${r}" fill="none" stroke="${color}" stroke-width="12"
+          stroke-dasharray="${filled.toFixed(2)} ${(c - filled).toFixed(2)}" stroke-linecap="butt"></circle>
+      </svg>
+      <div class="donut-center">
+        <div class="donut-pct" style="color:${color}">${centerTitle}</div>
+        <div class="donut-sub">${centerSub}</div>
+      </div>
+    </div>
+    <div class="gauge-legend">${legendRows}</div>
+  </div>`;
+}
+
+function barsHtml(items, colorList) {
+  const total = items.reduce((a, b) => a + b.value, 0);
+  if (!items.length || total <= 0) {
+    return `<div style="color:var(--text-muted);font-size:11.5px;padding:18px 4px;text-align:center;">Tidak tersedia dari sumber metrik ini</div>`;
+  }
+  return `<div class="bar-list">${items.map((it, idx) => {
+    const pct = (it.value / total) * 100;
+    const col = it.color || colorList[idx % colorList.length];
+    return `<div class="bar-item">
+      <div class="bar-item-top">
+        <span class="name">${it.label}</span>
+        <span class="val">${fmtInt(it.value)} (${pct.toFixed(1)}%)</span>
+      </div>
+      <div class="bar-bg"><div class="bar-fg" style="width:${Math.max(1.2, pct).toFixed(1)}%;background:${col}"></div></div>
+    </div>`;
+  }).join("")}</div>`;
+}
+
+/* Render Views */
+function renderOverview(d) {
+  const c = d.cluster;
+  const longestNode = d.nodes.reduce((best, n) => (!best || n.series.length > best.series.length ? n : best), null);
+  const firstSeries = longestNode ? longestNode.series : [];
+  const tsAgg = firstSeries.map(p => p.ts);
+  const aggQps = tsAgg.map((_, i) => d.nodes.reduce((s, n) => s + (n.series[i] ? n.series[i].total_qps : 0), 0));
+  const aggHit = tsAgg.map((_, i) => {
+    const t = aggQps[i] || 1;
+    const h = d.nodes.reduce((s, n) => s + (n.series[i] ? n.series[i].hits : 0), 0);
+    return (h / t) * 100;
+  });
+  const aggRtt = tsAgg.map((_, i) => d.nodes.reduce((s, n) => s + (n.series[i] ? n.series[i].rtt_ms : 0), 0) / Math.max(1, d.nodes.length));
+  const aggSf = tsAgg.map((_, i) => d.nodes.reduce((s, n) => s + (n.series[i] ? n.series[i].servfail : 0), 0));
+  const aggBogus = tsAgg.map((_, i) => d.nodes.reduce((s, n) => s + (n.series[i] ? n.series[i].bogus : 0), 0));
+
+  const fmtShortTag = f => ({ unbound_exporter: "UNB_EXP", bind_exporter: "BIND_EXP", unbound_local: "LOCAL", agent: "AGENT", dnsdist: "DNSDIST", simulated: "SIM" }[f] || String(f || "").toUpperCase());
+
+  const banner = d.data_mode !== "live"
+    ? `<div class="demo-banner">
+         <span><strong>Preview Mode:</strong> Metrik DNS cluster menggunakan simulasi. Untuk connect ke 4 node DNS live Anda (<code>agent</code>, <code>unbound_exporter</code>, <code>bind_exporter</code>, atau <code>dnsdist</code>), salin <code>local-dashboard/nodes.example.json</code> &rarr; <code>nodes.json</code> lalu restart server.</span>
+         <span>Metrik host: <strong>LIVE</strong></span>
+       </div>`
+    : "";
+
+  const kpis = `<div class="kpi-grid">
+    <div class="kpi-card">
+      <div class="kpi-label">Total Cluster QPS</div>
+      <div class="kpi-val" style="color:${PALETTE.blue}">${fmtNum(c.total_qps, 0)}<small>q/s</small></div>
+      <div class="kpi-sub">Hit ${fmtNum(c.hits_qps, 0)} &bull; Miss ${fmtNum(c.miss_qps, 0)}</div>
+      <canvas class="kpi-spark" id="sp-qps"></canvas>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">Cache Hit Ratio</div>
+      <div class="kpi-val" style="color:${pctColor(c.hit_ratio_pct, 0, 0, true)}">${c.hit_ratio_pct.toFixed(1)}<small>%</small></div>
+      <div class="kpi-sub">Target &ge; 80% optimal</div>
+      <canvas class="kpi-spark" id="sp-hit"></canvas>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">Avg Recursion RTT</div>
+      <div class="kpi-val" style="color:${c.avg_rtt_ms > 50 ? PALETTE.orange : PALETTE.cyan}">${c.avg_rtt_ms.toFixed(1)}<small>ms</small></div>
+      <div class="kpi-sub">Across ${c.nodes_total} nodes</div>
+      <canvas class="kpi-spark" id="sp-rtt"></canvas>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">Nodes Online</div>
+      <div class="kpi-val" style="color:${PALETTE.green}">${c.nodes_online}<small>/ ${c.nodes_total}</small></div>
+      <div class="kpi-sub">Unbound &bull; BIND9 &bull; DNSdist</div>
+      <canvas class="kpi-spark" id="sp-nodes"></canvas>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">SERVFAIL Rate</div>
+      <div class="kpi-val" style="color:${c.servfail_qps > 40 ? PALETTE.red : PALETTE.purple}">${fmtNum(c.servfail_qps, 1)}<small>/s</small></div>
+      <div class="kpi-sub">Upstream / DNS errors</div>
+      <canvas class="kpi-spark" id="sp-sf"></canvas>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">DNSSEC Bogus</div>
+      <div class="kpi-val" style="color:${PALETTE.orange}">${fmtNum(c.bogus_qps, 1)}<small>/s</small></div>
+      <div class="kpi-sub">Validation failures</div>
+      <canvas class="kpi-spark" id="sp-bogus"></canvas>
+    </div>
+  </div>`;
+
+  const nodePanels = d.nodes.map(n => {
+    const l = n.latest || {};
+    const errNote = (!n.online && n.last_error) ? `<div class="node-error-note">Error: ${n.last_error}</div>` : "";
+    const footer = `<div class="node-mini-stats">
+      <div class="mini-stat"><div class="mini-stat-k">Hit Ratio</div><div class="mini-stat-v" style="color:${pctColor(l.hit_ratio || 0,0,0,true)}">${Number(l.hit_ratio || 0).toFixed(1)}%</div></div>
+      <div class="mini-stat"><div class="mini-stat-k">RTT Avg</div><div class="mini-stat-v" style="color:${PALETTE.cyan}">${Number(l.rtt_ms || 0).toFixed(1)} ms</div></div>
+      <div class="mini-stat"><div class="mini-stat-k">CPU</div><div class="mini-stat-v" style="color:${(n.format === "agent" || n.format === "unbound_local" || n.mode === "simulated") ? pctColor(l.cpu_pct || 0) : "var(--text-muted)"}">${(n.format === "agent" || n.format === "unbound_local" || n.mode === "simulated") ? Number(l.cpu_pct || 0).toFixed(0) + "%" : "n/a"}</div></div>
+      <div class="mini-stat"><div class="mini-stat-k">Source</div><div class="mini-stat-v" style="font-size:10.5px;color:${n.online ? PALETTE.blue : PALETTE.red}">${fmtShortTag(n.format)}</div></div>
+    </div>${errNote}`;
+    return panelHtml("ov-" + n.id, n.name, {
+      badge: n.online ? "ONLINE" : "OFFLINE",
+      badgeClass: n.online ? "online" : "offline",
+      onOpenNode: n.id,
+      size: "compact",
+      footer,
+    });
+  });
+
+  // Add a Cluster QPS Comparison panel in the 6th slot of 2x3 grid!
+  const comparePanel = panelHtml("ov-compare", "Cluster QPS by Node", {
+    badge: d.range_label,
+    size: "compact",
+  });
+
+  const h = d.host.latest;
+  const sysRow = `<div class="row-header">
+    <span>Local Host Telemetry &mdash; System &amp; Network</span>
+    <span class="row-meta">${h.hostname} &bull; ${h.os} &bull; ${h.cores} cores &bull; iface: ${h.interface} &bull; uptime ${fmtUptime(h.uptime_sec)}</span>
+  </div>
+  <div class="grid-3">
+    ${panelHtml("sys-ram-ov", "Memory Usage (RAM)", { badge: `${h.ram_pct.toFixed(1)}%`, size: "compact" })}
+    ${panelHtml("sys-cpu-ov", "CPU Usage & Load Avg", { badge: `${h.cpu_pct.toFixed(1)}%`, size: "compact" })}
+    ${panelHtml("sys-net-ov", `Network Traffic (${h.interface})`, { badge: h.live ? "LIVE" : "SIM", badgeClass: h.live ? "online" : "", size: "compact" })}
+  </div>`;
+
+  document.getElementById("dashboardContent").innerHTML = `
+    ${banner}
+    ${kpis}
+    <div class="row-header">
+      <span>DNS Resolver Nodes &mdash; Cache Hit vs Miss &amp; Total QPS</span>
+      <span class="row-meta">Klik "Detail &rarr;" pada node untuk melihat 6 grafik lengkap + breakdown</span>
+    </div>
+    <div class="grid-2">${nodePanels.join("")}${comparePanel}</div>
+    ${sysRow}
+  `;
+
+  drawSparkline(document.getElementById("sp-qps"), aggQps.slice(-60), PALETTE.blue);
+  drawSparkline(document.getElementById("sp-hit"), aggHit.slice(-60), PALETTE.green);
+  drawSparkline(document.getElementById("sp-rtt"), aggRtt.slice(-60), PALETTE.cyan);
+  drawSparkline(document.getElementById("sp-nodes"), tsAgg.slice(-30).map(() => c.nodes_online), PALETTE.green);
+  drawSparkline(document.getElementById("sp-sf"), aggSf.slice(-60), PALETTE.purple);
+  drawSparkline(document.getElementById("sp-bogus"), aggBogus.slice(-60), PALETTE.orange);
+
+  d.nodes.forEach(n => {
+    registerChart("ov-" + n.id, `${n.name} — Cache Hit vs Miss`, {
+      timestamps: n.series.map(p => p.ts),
+      vFormat: v => fmtNum(v, 1) + " q/s",
+      series: [
+        { key: "hits", label: "Cache Hit", data: n.series.map(p => p.hits), color: PALETTE.green, fill: PALETTE.greenFill, stack: true },
+        { key: "miss", label: "Cache Miss", data: n.series.map(p => p.miss), color: PALETTE.red, fill: PALETTE.redFill, stack: true },
+        { key: "total", label: "Total QPS", data: n.series.map(p => p.total_qps), color: PALETTE.blue, width: 1.4 },
+      ],
+    });
+  });
+
+  const nodeColors = [PALETTE.blue, PALETTE.green, PALETTE.cyan, PALETTE.orange, PALETTE.purple];
+  registerChart("ov-compare", "Cluster Total QPS by Node", {
+    timestamps: tsAgg,
+    vFormat: v => fmtNum(v, 0) + " q/s",
+    series: d.nodes.map((n, i) => ({
+      key: n.id,
+      label: n.name,
+      data: n.series.map(p => p.total_qps),
+      color: nodeColors[i % nodeColors.length],
+      width: 1.6,
+    })),
+  });
+
+  registerHostCharts(d, "-ov");
+}
+
+function renderNodeDetail(d, n) {
+  const l = n.latest;
+  const hitColor = pctColor(l.hit_ratio, 0, 0, true);
+  const donut = donutHtml(
+    l.hit_ratio,
+    hitColor,
+    `${l.hit_ratio.toFixed(1)}%`,
+    "Cache Hit",
+    `
+      <div class="gauge-row"><span class="label"><span class="dot" style="background:${PALETTE.green}"></span>Hit Total</span><strong>${fmtInt(n.totals.hits)}</strong></div>
+      <div class="gauge-row"><span class="label"><span class="dot" style="background:${PALETTE.red}"></span>Miss Total</span><strong>${fmtInt(n.totals.miss)}</strong></div>
+      <div class="gauge-row"><span class="label"><span class="dot" style="background:${PALETTE.blue}"></span>Engine</span><strong>${n.engine}</strong></div>
+      <div class="gauge-row"><span class="label"><span class="dot" style="background:${PALETTE.cyan}"></span>Source</span><strong style="font-size:10px">${n.mode.toUpperCase()}</strong></div>
+    `
+  );
+
+  const tiles = `<div class="detail-tiles">
+    <div class="tile">
+      <div class="tile-k">Current QPS</div>
+      <div class="tile-v" style="color:${PALETTE.blue}">${fmtNum(l.total_qps, 0)}</div>
+      <div class="tile-sub">Hit ${fmtNum(l.hits,0)} / Miss ${fmtNum(l.miss,0)}</div>
+    </div>
+    <div class="tile">
+      <div class="tile-k">Recursion RTT</div>
+      <div class="tile-v" style="color:${PALETTE.cyan}">${l.rtt_ms.toFixed(1)} ms</div>
+      <div class="tile-sub">Median: ${l.rtt_median_ms.toFixed(1)} ms</div>
+    </div>
+    <div class="tile">
+      <div class="tile-k">CPU / RAM</div>
+      <div class="tile-v" style="color:${pctColor(l.cpu_pct)}">${l.cpu_pct.toFixed(1)}%</div>
+      <div class="tile-sub">RAM ${l.ram_pct.toFixed(1)}% (${fmtMB(n.ram_used_mb)} / ${fmtMB(n.ram_total_mb)})</div>
+    </div>
+    <div class="tile">
+      <div class="tile-k">Uptime</div>
+      <div class="tile-v" style="color:${PALETTE.green}">${fmtUptime(n.uptime_sec)}</div>
+      <div class="tile-sub">${n.os} &bull; ${n.role}</div>
+    </div>
+  </div>`;
+
+  const qtItems = Object.entries(n.qtype).map(([label, value]) => ({ label, value }));
+  const protoItems = [
+    { label: "UDP", value: n.protocol.udp, color: PALETTE.blue },
+    { label: "TCP", value: n.protocol.tcp, color: PALETTE.orange },
+    { label: "IPv6", value: n.protocol.ipv6, color: PALETTE.purple },
+  ];
+  const dnssecItems = [
+    { label: "Secure (Signed)", value: n.dnssec.secure, color: PALETTE.green },
+    { label: "Insecure (Unsigned)", value: n.dnssec.insecure, color: PALETTE.cyan },
+    { label: "Bogus (Failed)", value: n.dnssec.bogus, color: PALETTE.red },
+  ];
+
+  const stateBadgeCls = n.online ? "online" : "offline";
+  const stateBadgeTxt = n.online ? "ONLINE" : "OFFLINE";
+  const errBanner = (!n.online && n.last_error) ? `<div class="node-error-note" style="margin-bottom:4px">Node unreachable: ${n.last_error}</div>` : "";
+  document.getElementById("dashboardContent").innerHTML = `
+    ${errBanner}
+    <div class="grid-1-2">
+      <div class="panel"><div class="panel-head"><div class="panel-title">Cache Hit Ratio &amp; Totals</div><span class="panel-badge ${stateBadgeCls}">${stateBadgeTxt}</span></div><div class="panel-body">${donut}</div></div>
+      <div class="panel"><div class="panel-head"><div class="panel-title">${n.title}</div><span class="panel-badge">${n.format.toUpperCase()} &bull; ${n.source}</span></div><div class="panel-body" style="justify-content:center">${tiles}</div></div>
+    </div>
+    <div class="grid-2">
+      ${panelHtml("nd-cache", "Cache Hit vs Miss & Total QPS", { size: "tall" })}
+      ${panelHtml("nd-ratio", "Cache Hit Ratio (%)", { size: "tall" })}
+      ${panelHtml("nd-rcode", "DNS Responses & Blokir (RCODE / DNSSEC Bogus)", { size: "tall" })}
+      ${panelHtml("nd-eff", "Prefetch & Serve Expired", { size: "tall" })}
+      ${panelHtml("nd-rtt", "Recursion Latency (ms)", { size: "tall" })}
+      ${panelHtml("nd-mem", "Cache Memory Usage (RRset & Message)", { size: "tall" })}
+    </div>
+    <div class="row-header"><span>Query Breakdown &amp; Security</span><span class="row-meta">Cumulative counters since node boot</span></div>
+    <div class="grid-3">
+      <div class="panel"><div class="panel-head"><div class="panel-title">Query Types</div></div><div class="panel-body">${barsHtml(qtItems, [PALETTE.blue, PALETTE.green, PALETTE.cyan, PALETTE.orange, PALETTE.purple, PALETTE.yellow, PALETTE.red])}</div></div>
+      <div class="panel"><div class="panel-head"><div class="panel-title">Transport &amp; IPv6</div></div><div class="panel-body">${barsHtml(protoItems, [PALETTE.blue, PALETTE.orange, PALETTE.purple])}</div></div>
+      <div class="panel"><div class="panel-head"><div class="panel-title">DNSSEC Validation</div></div><div class="panel-body">${barsHtml(dnssecItems, [PALETTE.green, PALETTE.cyan, PALETTE.red])}</div></div>
+    </div>
+  `;
+
+  const ts = n.series.map(p => p.ts);
+  registerChart("nd-cache", `${n.name} — Cache Hit vs Miss & Total QPS`, {
+    timestamps: ts,
+    vFormat: v => fmtNum(v, 1) + " q/s",
+    series: [
+      { key: "hits", label: "Cache Hit", data: n.series.map(p => p.hits), color: PALETTE.green, fill: PALETTE.greenFill, stack: true },
+      { key: "miss", label: "Cache Miss", data: n.series.map(p => p.miss), color: PALETTE.red, fill: PALETTE.redFill, stack: true },
+      { key: "total", label: "Total QPS", data: n.series.map(p => p.total_qps), color: PALETTE.blue, width: 1.6 },
+    ],
+  });
+  registerChart("nd-ratio", `${n.name} — Cache Hit Ratio (%)`, {
+    timestamps: ts,
+    yMax: 100,
+    yFormat: v => v.toFixed(0) + "%",
+    vFormat: v => v.toFixed(2) + "%",
+    thresholds: [
+      { value: 80, color: PALETTE.green },
+      { value: 60, color: PALETTE.orange },
+    ],
+    series: [
+      { key: "ratio", label: "Hit Ratio (%)", data: n.series.map(p => p.hit_ratio), color: PALETTE.cyan, fill: PALETTE.cyanFill, width: 2 },
+    ],
+  });
+  registerChart("nd-rcode", `${n.name} — DNS Responses & Blokir`, {
+    timestamps: ts,
+    vFormat: v => fmtNum(v, 1) + " /s",
+    series: [
+      { key: "noerror", label: "NOERROR (Sukses)", data: n.series.map(p => p.noerror), color: PALETTE.blue, width: 1.8 },
+      { key: "nxdomain", label: "NXDOMAIN (Blokir)", data: n.series.map(p => p.nxdomain), color: PALETTE.orange, fill: PALETTE.orangeFill, width: 1.5 },
+      { key: "servfail", label: "SERVFAIL (Error)", data: n.series.map(p => p.servfail), color: PALETTE.purple, width: 1.7 },
+      { key: "refused", label: "REFUSED", data: n.series.map(p => p.refused), color: "#f472b6", width: 1.4 },
+      { key: "bogus", label: "DNSSEC Bogus", data: n.series.map(p => p.bogus), color: PALETTE.red, width: 1.4, dashed: true },
+    ],
+  });
+  registerChart("nd-eff", `${n.name} — Prefetch & Serve Expired`, {
+    timestamps: ts,
+    vFormat: v => fmtNum(v, 1) + " /s",
+    series: [
+      { key: "prefetch", label: "Prefetch", data: n.series.map(p => p.prefetch), color: PALETTE.cyan, fill: PALETTE.cyanFill, width: 1.8 },
+      { key: "expired", label: "Serve Expired", data: n.series.map(p => p.expired), color: PALETTE.yellow, width: 1.7 },
+    ],
+  });
+  registerChart("nd-rtt", `${n.name} — Recursion Latency`, {
+    timestamps: ts,
+    vFormat: v => v.toFixed(2) + " ms",
+    yFormat: v => v.toFixed(0) + "ms",
+    series: [
+      { key: "rtt_avg", label: "RTT Avg (ms)", data: n.series.map(p => p.rtt_ms), color: PALETTE.purple, fill: PALETTE.purpleFill, width: 1.9 },
+      { key: "rtt_med", label: "RTT Median (ms)", data: n.series.map(p => p.rtt_median_ms), color: PALETTE.blue, width: 1.5, dashed: true },
+    ],
+  });
+  registerChart("nd-mem", `${n.name} — ${n.engine === "DNSdist" ? "Process / Cache Memory" : "Cache Memory Usage"}`, {
+    timestamps: ts,
+    vFormat: v => fmtMB(v),
+    yFormat: v => fmtMB(v, true),
+    series: [
+      { key: "rrset", label: n.engine === "DNSdist" ? "Process Mem" : (n.engine === "BIND9" ? "BIND Memory In Use" : "RRset Cache"), data: n.series.map(p => p.mem_rrset_mb), color: PALETTE.blue, fill: PALETTE.blueFill, stack: true },
+      { key: "msg", label: "Message Cache", data: n.series.map(p => p.mem_msg_mb), color: PALETTE.purple, fill: PALETTE.purpleFill, stack: true },
+    ],
+  });
+}
+
+function registerHostCharts(d, suffix = "") {
+  const s = d.host.series;
+  const ts = s.map(p => p.ts);
+  registerChart("sys-ram" + suffix, "Memory Usage (RAM)", {
+    timestamps: ts,
+    yMax: d.host.latest.ram_total_mb || undefined,
+    vFormat: v => fmtMB(v),
+    yFormat: v => fmtMB(v, true),
+    series: [
+      { key: "used", label: "RAM Used", data: s.map(p => p.ram_used_mb), color: PALETTE.orange, fill: PALETTE.orangeFill, stack: true },
+      { key: "cached", label: "Buff / Inactive", data: s.map(p => p.ram_cached_mb), color: PALETTE.blue, fill: PALETTE.blueFill, stack: true },
+      { key: "free", label: "RAM Free", data: s.map(p => p.ram_free_mb), color: PALETTE.green, width: 1.2 },
+    ],
+  });
+  registerChart("sys-cpu" + suffix, "CPU Usage & Load Average", {
+    timestamps: ts,
+    yMax: 100,
+    rightAxis: true,
+    yFormat: v => v.toFixed(0) + "%",
+    series: [
+      { key: "cpu", label: "CPU Usage (%)", data: s.map(p => p.cpu_pct), color: PALETTE.cyan, fill: PALETTE.cyanFill, width: 1.8, fmt: v => v.toFixed(1) + "%" },
+      { key: "load", label: "Load Avg (1m)", data: s.map(p => p.load1), color: PALETTE.red, axis: "right", width: 1.7, fmt: v => v.toFixed(2) },
+    ],
+  });
+  registerChart("sys-net" + suffix, `Network Traffic (${d.host.latest.interface})`, {
+    timestamps: ts,
+    vFormat: v => fmtBps(v),
+    yFormat: v => fmtBps(v, true),
+    series: [
+      { key: "rx", label: "RX (Inbound)", data: s.map(p => p.rx_bps), color: PALETTE.green, fill: PALETTE.greenFill, width: 1.7 },
+      { key: "tx", label: "TX (Outbound)", data: s.map(p => p.tx_bps), color: PALETTE.blue, width: 1.7 },
+    ],
+  });
+}
+
+function renderSystem(d) {
+  const h = d.host.latest;
+  document.getElementById("dashboardContent").innerHTML = `
+    <div class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-label">CPU Usage</div>
+        <div class="kpi-val" style="color:${pctColor(h.cpu_pct)}">${h.cpu_pct.toFixed(1)}<small>%</small></div>
+        <div class="kpi-sub">${h.cores} CPU cores</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Load Avg (1m)</div>
+        <div class="kpi-val" style="color:${PALETTE.cyan}">${h.load1.toFixed(2)}</div>
+        <div class="kpi-sub">5m: ${h.load5.toFixed(2)} &bull; 15m: ${h.load15.toFixed(2)}</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">RAM Used</div>
+        <div class="kpi-val" style="color:${pctColor(h.ram_pct)}">${h.ram_pct.toFixed(1)}<small>%</small></div>
+        <div class="kpi-sub">${fmtMB(h.ram_used_mb)} / ${fmtMB(h.ram_total_mb)}</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Network RX</div>
+        <div class="kpi-val" style="color:${PALETTE.green};font-size:21px">${fmtBps(h.rx_bps)}</div>
+        <div class="kpi-sub">iface: ${h.interface}</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Network TX</div>
+        <div class="kpi-val" style="color:${PALETTE.blue};font-size:21px">${fmtBps(h.tx_bps)}</div>
+        <div class="kpi-sub">iface: ${h.interface}</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Host Uptime</div>
+        <div class="kpi-val" style="color:${PALETTE.purple};font-size:21px">${fmtUptime(h.uptime_sec)}</div>
+        <div class="kpi-sub">${h.hostname}</div>
+      </div>
+    </div>
+    <div class="grid-2">
+      ${panelHtml("sys-ram", "Memory Usage (RAM)", { size: "tall", badge: h.live ? "LIVE" : "SIM", badgeClass: h.live ? "online" : "" })}
+      ${panelHtml("sys-cpu", "CPU Usage & Load Average (1m)", { size: "tall", badge: h.live ? "LIVE" : "SIM", badgeClass: h.live ? "online" : "" })}
+    </div>
+    ${panelHtml("sys-net", `Network Traffic — ${h.interface} (RX / TX)`, { size: "tall", badge: h.live ? "LIVE" : "SIM", badgeClass: h.live ? "online" : "" })}
+  `;
+  registerHostCharts(d, "");
+}
+
+function renderDashboard() {
+  const d = state.data;
+  if (!d) return;
+  state.charts = {};
+  if (state.view === "overview") renderOverview(d);
+  else if (state.view === "system") renderSystem(d);
+  else {
+    const n = d.nodes.find(x => x.id === state.view);
+    if (n) renderNodeDetail(d, n);
+    else renderOverview(d);
+  }
+}
+
+/* Fetch & Controls */
+async function fetchAndRender() {
+  try {
+    const res = await fetch(`/api/metrics?range=${encodeURIComponent(state.range)}&t=${Date.now()}`, { cache: "no-store" });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    state.data = await res.json();
+    document.getElementById("lastSync").textContent = state.data.updated_at.split(" ").slice(1, 3).join(" ");
+    const mb = document.getElementById("modeBadge");
+    if (state.data.data_mode === "live") {
+      mb.textContent = "CLUSTER LIVE";
+      mb.className = "pill live hide-sm";
+    } else if (state.data.data_mode === "mixed") {
+      mb.textContent = "MIXED LIVE/DEMO";
+      mb.className = "pill demo hide-sm";
+    } else {
+      mb.textContent = "SIMULATED DEMO";
+      mb.className = "pill demo hide-sm";
+    }
+    const hb = document.getElementById("hostBadge");
+    hb.textContent = state.data.host.latest.live ? "HOST LIVE" : "HOST SIM";
+    hb.className = "pill " + (state.data.host.latest.live ? "live" : "demo") + " hide-sm";
+    renderSidebar();
+    renderDashboard();
+  } catch (err) {
+    console.error("Failed to load metrics:", err);
+  }
+}
+
+function setupTimer() {
+  if (state.timer) clearInterval(state.timer);
+  const ms = Number(document.getElementById("refreshSelect").value);
+  if (ms > 0) state.timer = setInterval(fetchAndRender, ms);
+}
+
+document.querySelectorAll("#rangeButtons .ctrl-btn").forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll("#rangeButtons .ctrl-btn").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    state.range = btn.dataset.range;
+    fetchAndRender();
+  };
+});
+document.getElementById("refreshSelect").onchange = setupTimer;
+
+window.addEventListener("resize", () => {
+  Object.entries(state.charts).forEach(([id, cfg]) => {
+    const cv = document.getElementById("cv-" + id);
+    if (cv) drawChart(id, cv, cfg, -1);
+  });
+});
+
+fetchAndRender();
+setupTimer();
+</script>
+</body>
+</html>

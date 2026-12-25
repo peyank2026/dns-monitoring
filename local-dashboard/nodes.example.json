@@ -1,0 +1,42 @@
+[
+  {
+    "id": "dns1",
+    "name": "DNS 1 - Unbound",
+    "title": "DNS 1 - Unbound Resolver",
+    "engine": "Unbound",
+    "os": "Ubuntu",
+    "role": "Primary Recursive",
+    "url": "http://192.0.2.11:9167/metrics",
+    "format": "unbound_exporter"
+  },
+  {
+    "id": "dns2",
+    "name": "DNS 2 - OpenBSD",
+    "title": "DNS 2 - Unbound Resolver (OpenBSD)",
+    "engine": "Unbound",
+    "os": "OpenBSD",
+    "role": "Secondary Recursive",
+    "url": "http://192.0.2.12:9100/metrics",
+    "format": "agent"
+  },
+  {
+    "id": "dns3",
+    "name": "DNS 3 - BIND Ubuntu",
+    "title": "DNS 3 - BIND9 Resolver (Ubuntu)",
+    "engine": "BIND9",
+    "os": "Ubuntu",
+    "role": "BIND9 Recursive",
+    "url": "http://192.0.2.13:9119/metrics",
+    "format": "bind_exporter"
+  },
+  {
+    "id": "dns4",
+    "name": "DNS 4 - BIND FreeBSD",
+    "title": "DNS 4 - BIND9 Resolver (FreeBSD)",
+    "engine": "BIND9",
+    "os": "FreeBSD",
+    "role": "BIND9 Backup",
+    "url": "http://192.0.2.14:9100/metrics",
+    "format": "agent"
+  }
+]

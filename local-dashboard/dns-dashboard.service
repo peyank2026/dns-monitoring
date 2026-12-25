@@ -1,0 +1,18 @@
+[Unit]
+Description=DNS Cluster Monitoring Grafana-style Local Dashboard
+After=network-online.target unbound.service dnsdist.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/dns-monitoring/local-dashboard
+Environment=DASH_HOST=127.0.0.1
+Environment=DASH_PORT=8080
+Environment=POLL_INTERVAL=5
+ExecStart=/usr/bin/python3 /opt/dns-monitoring/local-dashboard/server.py
+Restart=always
+RestartSec=5
+User=root
+
+[Install]
+WantedBy=multi-user.target

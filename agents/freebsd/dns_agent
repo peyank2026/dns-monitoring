@@ -1,0 +1,32 @@
+#!/bin/sh
+#
+# PROVIDE: dns_agent
+# REQUIRE: NETWORKING named unbound
+# KEYWORD: shutdown
+#
+# Add to /etc/rc.conf:
+#   dns_agent_enable="YES"
+# Optional:
+#   dns_agent_port="9100"
+#   dns_agent_bind="0.0.0.0"
+#   dns_agent_token=""
+#   dns_agent_script="/usr/local/bin/dns-agent.py"
+
+. /etc/rc.subr
+
+name="dns_agent"
+rcvar="dns_agent_enable"
+
+load_rc_config $name
+
+: ${dns_agent_enable:="NO"}
+: ${dns_agent_port:="9100"}
+: ${dns_agent_bind:="0.0.0.0"}
+: ${dns_agent_token:=""}
+: ${dns_agent_script:="/usr/local/bin/dns-agent.py"}
+
+pidfile="/var/run/${name}.pid"
+command="/usr/sbin/daemon"
+command_args="-f -p ${pidfile} /usr/bin/env DNS_AGENT_PORT=${dns_agent_port} DNS_AGENT_BIND=${dns_agent_bind} DNS_AGENT_TOKEN=${dns_agent_token} /usr/local/bin/python3 ${dns_agent_script}"
+
+run_rc_command "$1"

@@ -1,0 +1,8 @@
+.DS_Store
+__pycache__/
+*.py[cod]
+*.log
+local-dashboard/metrics.db
+local-dashboard/metrics.db-shm
+local-dashboard/metrics.db-wal
+local-dashboard/nodes.json

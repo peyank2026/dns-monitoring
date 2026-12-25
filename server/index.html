@@ -1,0 +1,841 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WELCOME DNS MONITORING</title>
+    <style>
+        :root {
+            --bg-main: #f5f5f5;
+            --bg-sidebar: #e9e9e9;
+            --bg-card: #ffffff;
+            --border-color: #cccccc;
+            --accent: #006600;       /* Hijau klasik MRTG */
+            --accent-blue: #0000ff;  /* Biru klasik MRTG */
+            --warn: #b45309;
+            --danger: #cc0000;
+            --text-main: #000000;
+            --text-muted: #555555;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            background: var(--bg-main);
+            color: var(--text-main);
+            font-family: Arial, Helvetica, sans-serif;
+            display: flex;
+            min-height: 100vh;
+        }
+        .sidebar {
+            width: 265px;
+            background: var(--bg-sidebar);
+            border-right: 1px solid var(--border-color);
+            display: flex;
+            flex-direction: column;
+            position: fixed;
+            top: 0;
+            bottom: 0;
+            left: 0;
+            z-index: 100;
+            transition: transform 0.25s ease;
+        }
+        .brand {
+            padding: 18px 20px;
+            border-bottom: 1px solid var(--border-color);
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            background: #dcdcdc;
+        }
+        .brand-logo {
+            width: 40px;
+            height: 40px;
+            background: #ffffff;
+            border: 1px solid var(--accent);
+            border-radius: 4px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+            flex-shrink: 0;
+        }
+        .brand-logo img { width: 100%; height: 100%; object-fit: contain; }
+        .brand-text h1 { font-size: 14px; font-weight: 700; color: #000; line-height: 1.2; }
+        .brand-text span { font-size: 11px; color: var(--accent); font-weight: 600; }
+        .nav-group { padding: 15px 12px; overflow-y: auto; flex: 1; }
+        .nav-label {
+            font-size: 11px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            color: var(--text-muted);
+            padding: 10px 10px 8px;
+            font-weight: 700;
+        }
+        .nav-item {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 8px 10px;
+            color: var(--text-main);
+            font-size: 13px;
+            border-radius: 3px;
+            cursor: pointer;
+            margin-bottom: 4px;
+            transition: background 0.15s;
+            border: 1px solid transparent;
+        }
+        .nav-item:hover { background: #dcdcdc; border-color: #bbb; }
+        .nav-item.active {
+            background: #ffffff;
+            color: var(--accent);
+            font-weight: 700;
+            border: 1px solid var(--border-color);
+            border-left: 3px solid var(--accent);
+        }
+        .nav-left { display: flex; align-items: center; gap: 8px; }
+        .status-dot { width: 9px; height: 9px; border-radius: 50%; background: #888; flex-shrink: 0; }
+        .status-dot.online { background: var(--accent); }
+        .status-dot.offline { background: var(--danger); }
+        .status-text { font-size: 10px; font-weight: 700; text-transform: uppercase; }
+        .status-text.online { color: var(--accent); }
+        .status-text.offline { color: var(--danger); }
+        .sidebar-footer {
+            padding: 14px 18px;
+            border-top: 1px solid var(--border-color);
+            font-size: 11px;
+            color: var(--text-muted);
+            line-height: 1.5;
+            background: #dcdcdc;
+        }
+        .main-wrapper {
+            margin-left: 265px;
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            width: calc(100% - 265px);
+        }
+        .topbar {
+            background: #e9e9e9;
+            border-bottom: 1px solid var(--border-color);
+            padding: 14px 24px;
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            align-items: center;
+            gap: 15px;
+            position: sticky;
+            top: 0;
+            z-index: 90;
+        }
+        .welcome-title { display: flex; align-items: center; gap: 12px; }
+        .menu-toggle {
+            display: none;
+            background: #fff;
+            border: 1px solid var(--border-color);
+            color: #000;
+            padding: 6px 10px;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 18px;
+        }
+        .welcome-title h2 { font-size: 18px; letter-spacing: 0.5px; color: #000000; }
+        .welcome-title p { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
+        .topbar-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+        .tabs {
+            display: flex;
+            background: #dcdcdc;
+            padding: 3px;
+            border-radius: 4px;
+            border: 1px solid var(--border-color);
+        }
+        .tabs button, .btn-refresh {
+            background: transparent;
+            color: #333;
+            border: none;
+            padding: 6px 14px;
+            border-radius: 3px;
+            cursor: pointer;
+            font-size: 13px;
+            font-weight: 600;
+            transition: 0.15s;
+        }
+        .btn-refresh {
+            background: #ffffff;
+            border: 1px solid var(--border-color);
+        }
+        .tabs button:hover, .btn-refresh:hover { color: #000; background: #e9e9e9; }
+        .tabs button.active { background: var(--accent); color: #ffffff; }
+        .content {
+            padding: 20px 24px;
+            max-width: 1540px;
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 16px;
+            align-items: start;
+        }
+        .content.single-view {
+            grid-template-columns: 1fr;
+        }
+        #sec-system {
+            grid-column: 1 / -1;
+        }
+        .node-section {
+            margin-bottom: 0;
+            background: var(--bg-card);
+            border: 1px solid var(--border-color);
+            border-radius: 4px;
+            padding: 16px;
+        }
+        .node-section.hidden { display: none; }
+        .section-header {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 12px;
+            padding-bottom: 8px;
+            border-bottom: 2px solid var(--accent);
+        }
+        .section-header h3 { font-size: 15px; color: #000000; }
+        .header-badges { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+        .badge {
+            font-size: 11px;
+            background: #e9e9e9;
+            color: #333;
+            border: 1px solid #ccc;
+            padding: 2px 8px;
+            border-radius: 3px;
+            font-weight: 600;
+        }
+        .badge.online { background: #e6f4ea; color: var(--accent); border-color: #a8dab5; }
+        .badge.offline { background: #fce8e6; color: var(--danger); border-color: #f5c2c0; }
+        .grid-graphs {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 14px;
+            align-items: start;
+        }
+        .content:not(.single-view) .node-section:not(#sec-system) .grid-graphs {
+            grid-template-columns: 1fr;
+        }
+        .graph-card {
+            border: 1px solid #999;
+            background: #1e1e1e;
+            border-radius: 2px;
+            overflow: hidden;
+            cursor: zoom-in;
+            transition: border-color 0.15s;
+        }
+        .graph-card:hover { border-color: var(--accent); }
+        .graph-card.missing { display: none; }
+        .graph-card img {
+            width: 100%;
+            height: auto;
+            display: block;
+        }
+        .graph-caption {
+            background: #2b2b2b;
+            color: #e0e0e0;
+            font-size: 11px;
+            padding: 5px 10px;
+            border-top: 1px solid #444;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .graph-caption span.zoom-hint { color: #9ca3af; font-size: 10px; }
+        .modal {
+            display: none;
+            position: fixed;
+            z-index: 1000;
+            inset: 0;
+            background: rgba(0, 0, 0, 0.85);
+            justify-content: center;
+            align-items: center;
+            cursor: zoom-out;
+            padding: 20px;
+        }
+        .modal.show { display: flex; }
+        .modal img {
+            max-width: 94%;
+            max-height: 92%;
+            border: 2px solid #fff;
+            background: #1e1e1e;
+        }
+        .close-btn {
+            position: fixed;
+            top: 18px;
+            right: 28px;
+            color: #fff;
+            font-size: 34px;
+            cursor: pointer;
+        }
+        .node-top-panel {
+            display: none;
+            background: #1e1e1e;
+            border: 1px solid #999;
+            border-radius: 3px;
+            color: #e0e0e0;
+            padding: 14px 18px;
+            margin-bottom: 14px;
+            gap: 18px;
+            align-items: center;
+            flex-wrap: wrap;
+        }
+        .content.single-view .node-top-panel:not(.empty) {
+            display: grid;
+            grid-template-columns: auto minmax(0, 1fr);
+        }
+        .pie-block {
+            display: flex;
+            align-items: center;
+            gap: 14px;
+            padding-right: 18px;
+            border-right: 1px solid #333;
+        }
+        .pie-wrap {
+            position: relative;
+            width: 104px;
+            height: 104px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+        }
+        .pie-wrap svg {
+            width: 104px;
+            height: 104px;
+            transform: rotate(-90deg);
+        }
+        .pie-center {
+            position: absolute;
+            inset: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            pointer-events: none;
+        }
+        .pie-pct {
+            font-size: 17px;
+            font-weight: 700;
+            line-height: 1.1;
+        }
+        .pie-sub {
+            font-size: 9px;
+            color: #9ca3af;
+            text-transform: uppercase;
+            letter-spacing: 0.6px;
+            margin-top: 2px;
+        }
+        .pie-legend {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            font-size: 12px;
+            min-width: 145px;
+        }
+        .pie-title {
+            font-size: 11px;
+            font-weight: 700;
+            color: #9ca3af;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            margin-bottom: 2px;
+        }
+        .pie-legend-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 10px;
+        }
+        .pie-dot {
+            display: inline-block;
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            margin-right: 5px;
+        }
+        .sys-mini-grid {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(120px, 1fr));
+            gap: 12px;
+        }
+        .sys-stat {
+            background: #252526;
+            border: 1px solid #3a3a3c;
+            border-radius: 3px;
+            padding: 10px 12px;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+        .sys-stat-label {
+            font-size: 10px;
+            color: #9ca3af;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            font-weight: 700;
+        }
+        .sys-stat-val {
+            font-size: 18px;
+            font-weight: 700;
+            color: #f3f4f6;
+            line-height: 1.1;
+        }
+        .sys-stat-sub {
+            font-size: 11px;
+            color: #9ca3af;
+        }
+        .bar-track {
+            width: 100%;
+            height: 6px;
+            background: #374151;
+            border-radius: 999px;
+            overflow: hidden;
+        }
+        .bar-fill {
+            height: 100%;
+            border-radius: 999px;
+            transition: width 0.3s ease;
+        }
+        @media (max-width: 1080px) {
+            .content.single-view .node-top-panel:not(.empty) {
+                grid-template-columns: 1fr;
+            }
+            .pie-block {
+                border-right: none;
+                border-bottom: 1px solid #333;
+                padding-right: 0;
+                padding-bottom: 12px;
+                justify-content: center;
+            }
+        }
+        @media (max-width: 720px) {
+            .sys-mini-grid {
+                grid-template-columns: 1fr;
+            }
+        }
+        @media (max-width: 980px) {
+            .content { grid-template-columns: 1fr; }
+            .grid-graphs { grid-template-columns: 1fr; }
+        }
+        @media (max-width: 860px) {
+            .sidebar { transform: translateX(-100%); }
+            .sidebar.open { transform: translateX(0); }
+            .main-wrapper { margin-left: 0; width: 100%; }
+            .menu-toggle { display: inline-block; }
+        }
+    </style>
+</head>
+<body>
+    <aside class="sidebar" id="sidebar">
+        <div class="brand">
+            <div class="brand-logo">
+                <img src="logo.png" alt="Logo" onerror="this.style.display='none'; document.getElementById('defaultSvg').style.display='block';">
+                <svg id="defaultSvg" style="display:none;" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#006600" stroke-width="2.2">
+                    <circle cx="12" cy="12" r="10"></circle>
+                    <line x1="2" y1="12" x2="22" y2="12"></line>
+                    <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
+                </svg>
+            </div>
+            <div class="brand-text">
+                <h1>DNS MONITOR</h1>
+                <span>CLUSTER RRD ENGINE</span>
+            </div>
+        </div>
+        <div class="nav-group">
+            <div class="nav-label">Cluster Target</div>
+            <div class="nav-item active" onclick="filterNode('all', this)">
+                <div class="nav-left"><span class="status-dot online"></span> Overview (Semua)</div>
+            </div>
+            <div class="nav-item" onclick="filterNode('sec-dnsdist1', this)">
+                <div class="nav-left"><span id="dot-dnsdist1" class="status-dot"></span> DNSdist - Packet Cache</div>
+                <span id="txt-dnsdist1" class="status-text">...</span>
+            </div>
+            <div class="nav-item" onclick="filterNode('sec-unbound1', this)">
+                <div class="nav-left"><span id="dot-unbound1" class="status-dot"></span> DNS 1 - Unbound</div>
+                <span id="txt-unbound1" class="status-text">...</span>
+            </div>
+            <div class="nav-item" onclick="filterNode('sec-unbound2', this)">
+                <div class="nav-left"><span id="dot-unbound2" class="status-dot"></span> DNS 2 - OpenBSD</div>
+                <span id="txt-unbound2" class="status-text">...</span>
+            </div>
+            <div class="nav-item" onclick="filterNode('sec-bind1', this)">
+                <div class="nav-left"><span id="dot-bind1" class="status-dot"></span> DNS 3 - BIND Ubuntu</div>
+                <span id="txt-bind1" class="status-text">...</span>
+            </div>
+            <div class="nav-item" onclick="filterNode('sec-bind2', this)">
+                <div class="nav-left"><span id="dot-bind2" class="status-dot"></span> DNS 4 - BIND FreeBSD</div>
+                <span id="txt-bind2" class="status-text">...</span>
+            </div>
+            <div class="nav-label">Infrastruktur</div>
+            <div class="nav-item" onclick="filterNode('sec-system', this)">
+                <div class="nav-left"><span class="status-dot online"></span> System &amp; Network</div>
+            </div>
+        </div>
+        <div class="sidebar-footer">
+            Last Sync: <strong id="lastUpdated">-</strong><br>
+            Klik grafik untuk zoom
+        </div>
+    </aside>
+
+    <div class="main-wrapper">
+        <header class="topbar">
+            <div class="welcome-title">
+                <button class="menu-toggle" onclick="toggleSidebar()">&#9776;</button>
+                <div>
+                    <h2>WELCOME DNS MONITORING</h2>
+                    <p>Real-time DNS Resolver, Cache Efficiency &amp; Host Telemetry Dashboard</p>
+                </div>
+            </div>
+            <div class="topbar-actions">
+                <div class="tabs">
+                    <button id="btn-daily" class="active" onclick="showTab('daily')">Harian (24j)</button>
+                    <button id="btn-weekly" onclick="showTab('weekly')">Mingguan (7h)</button>
+                    <button id="btn-monthly" onclick="showTab('monthly')">Bulanan (30h)</button>
+                </div>
+                <button class="btn-refresh" onclick="refreshAll()" title="Muat ulang status dan grafik">&#8635; Refresh</button>
+            </div>
+        </header>
+
+        <main class="content">
+            <section class="node-section" id="sec-dnsdist1">
+                <div class="section-header">
+                    <h3>DNSdist 1 &mdash; Packet Cache (Local Frontend)</h3>
+                    <div class="header-badges">
+                        <span id="badge-dnsdist1" class="badge">Menunggu status</span>
+                        <span class="badge">Engine: DNSdist</span>
+                    </div>
+                </div>
+                <div class="node-top-panel empty" id="pie-dnsdist1"></div>
+                <div class="grid-graphs" id="grid-dnsdist1"></div>
+            </section>
+
+            <section class="node-section" id="sec-unbound1">
+                <div class="section-header">
+                    <h3>DNS 1 &mdash; Unbound Resolver (Local / Ubuntu)</h3>
+                    <div class="header-badges">
+                        <span id="badge-unbound1" class="badge">Menunggu status</span>
+                        <span class="badge">Engine: Unbound</span>
+                    </div>
+                </div>
+                <div class="node-top-panel empty" id="pie-unbound1"></div>
+                <div class="grid-graphs" id="grid-unbound1"></div>
+            </section>
+
+            <section class="node-section" id="sec-unbound2">
+                <div class="section-header">
+                    <h3>DNS 2 &mdash; Unbound Resolver (OpenBSD)</h3>
+                    <div class="header-badges">
+                        <span id="badge-unbound2" class="badge">Menunggu status</span>
+                        <span class="badge">Engine: Unbound</span>
+                    </div>
+                </div>
+                <div class="node-top-panel empty" id="pie-unbound2"></div>
+                <div class="grid-graphs" id="grid-unbound2"></div>
+            </section>
+
+            <section class="node-section" id="sec-bind1">
+                <div class="section-header">
+                    <h3>DNS 3 &mdash; BIND9 Resolver (Ubuntu)</h3>
+                    <div class="header-badges">
+                        <span id="badge-bind1" class="badge">Menunggu status</span>
+                        <span class="badge">Engine: BIND9</span>
+                    </div>
+                </div>
+                <div class="node-top-panel empty" id="pie-bind1"></div>
+                <div class="grid-graphs" id="grid-bind1"></div>
+            </section>
+
+            <section class="node-section" id="sec-bind2">
+                <div class="section-header">
+                    <h3>DNS 4 &mdash; BIND9 Resolver (FreeBSD)</h3>
+                    <div class="header-badges">
+                        <span id="badge-bind2" class="badge">Menunggu status</span>
+                        <span class="badge">Engine: BIND9</span>
+                    </div>
+                </div>
+                <div class="node-top-panel empty" id="pie-bind2"></div>
+                <div class="grid-graphs" id="grid-bind2"></div>
+            </section>
+
+            <section class="node-section" id="sec-system">
+                <div class="section-header">
+                    <h3>Server Monitoring &mdash; Hardware &amp; Bandwidth</h3>
+                    <div class="header-badges">
+                        <span class="badge">Host Telemetry</span>
+                    </div>
+                </div>
+                <div class="grid-graphs" id="grid-system"></div>
+            </section>
+        </main>
+    </div>
+
+    <div id="zoomModal" class="modal" onclick="closeZoom()">
+        <span class="close-btn">&times;</span>
+        <img id="modalImg" src="" alt="Zoomed Graph">
+    </div>
+
+    <script>
+        const DNS_NODES = ["dnsdist1", "unbound1", "unbound2", "bind1", "bind2"];
+        const DNS_GRAPHS_OVERVIEW = [
+            { suffix: "cache", label: "Cache Hit vs Miss" }
+        ];
+        const DNS_GRAPHS_DETAIL = [
+            { suffix: "cache", label: "Cache Hit vs Miss & Total QPS" },
+            { suffix: "hitratio", label: "Cache Hit Ratio (%)" },
+            { suffix: "rcode", label: "DNS Responses & Blokir (RCODE / Bogus)" },
+            { suffix: "efficiency", label: "Prefetch & Serve Expired" },
+            { suffix: "latency", label: "Recursion Latency (ms)" },
+            { suffix: "mem", label: "Cache Memory Usage" }
+        ];
+        const SYS_GRAPHS = [
+            { prefix: "ram", label: "Memory Usage (RAM)" },
+            { prefix: "cpu", label: "CPU Usage & Load Average" },
+            { prefix: "net", label: "Network Traffic (RX/TX)" }
+        ];
+
+        let currentPeriod = "daily";
+        let currentSection = "all";
+
+        function buildGraphCards(period) {
+            const ts = Date.now();
+            DNS_NODES.forEach(node => {
+                const container = document.getElementById("grid-" + node);
+                if (!container) return;
+                container.innerHTML = "";
+                const graphList = (currentSection === "sec-" + node)
+                    ? DNS_GRAPHS_DETAIL
+                    : DNS_GRAPHS_OVERVIEW;
+                graphList.forEach(g => {
+                    const card = document.createElement("div");
+                    card.className = "graph-card";
+                    const src = `${node}-${g.suffix}-${period}.png?t=${ts}`;
+                    const captionLabel = (node === "dnsdist1" && g.suffix === "mem")
+                        ? "Process / Cache Memory"
+                        : g.label;
+                    card.innerHTML = `
+                        <img src="${src}" alt="${node} ${captionLabel}" loading="lazy"
+                             onerror="this.closest('.graph-card').classList.add('missing')">
+                        <div class="graph-caption">
+                            <span>${captionLabel}</span>
+                            <span class="zoom-hint">Klik untuk zoom</span>
+                        </div>
+                    `;
+                    card.onclick = () => {
+                        const img = card.querySelector("img");
+                        if (img) zoomImage(img);
+                    };
+                    container.appendChild(card);
+                });
+            });
+
+            const sysContainer = document.getElementById("grid-system");
+            if (sysContainer) {
+                sysContainer.innerHTML = "";
+                SYS_GRAPHS.forEach(g => {
+                    const card = document.createElement("div");
+                    card.className = "graph-card";
+                    const src = `${g.prefix}-${period}.png?t=${ts}`;
+                    card.innerHTML = `
+                        <img src="${src}" alt="${g.label}" loading="lazy"
+                             onerror="this.closest('.graph-card').classList.add('missing')">
+                        <div class="graph-caption">
+                            <span>${g.label}</span>
+                            <span class="zoom-hint">Klik untuk zoom</span>
+                        </div>
+                    `;
+                    card.onclick = () => {
+                        const img = card.querySelector("img");
+                        if (img) zoomImage(img);
+                    };
+                    sysContainer.appendChild(card);
+                });
+            }
+        }
+
+        function fmtShort(val) {
+            const n = Number(val || 0);
+            if (n >= 1e6) return (n / 1e6).toFixed(2) + "M";
+            if (n >= 1e3) return (n / 1e3).toFixed(1) + "k";
+            return Math.round(n).toLocaleString("id-ID");
+        }
+
+        function fmtUptime(sec) {
+            if (sec === null || sec === undefined || isNaN(Number(sec))) return "-";
+            let s = Math.floor(Number(sec));
+            const d = Math.floor(s / 86400); s %= 86400;
+            const h = Math.floor(s / 3600); s %= 3600;
+            const m = Math.floor(s / 60);
+            if (d > 0) return `${d}h ${h}j ${m}m`;
+            if (h > 0) return `${h}j ${m}m`;
+            return `${m}m`;
+        }
+
+        function usageColor(pct) {
+            if (pct === null || pct === undefined || isNaN(Number(pct))) return "#6b7280";
+            const v = Number(pct);
+            if (v >= 80) return "#e74c3c";
+            if (v >= 60) return "#f39c12";
+            return "#2ecc71";
+        }
+
+        function renderPieChart(nodeId, info) {
+            const el = document.getElementById("pie-" + nodeId);
+            if (!el) return;
+            if (!info || !info.online) {
+                el.classList.add("empty");
+                el.innerHTML = "";
+                return;
+            }
+            const hits = Math.max(0, Number(info.hits || 0));
+            const miss = Math.max(0, Number(info.miss || 0));
+            const total = hits + miss;
+            const hasData = total > 0;
+            const hitPct = hasData ? (hits / total) * 100 : 0;
+            const missPct = hasData ? (100 - hitPct) : 0;
+            const r = 42;
+            const c = 2 * Math.PI * r;
+            const hitLen = hasData ? (hitPct / 100) * c : 0;
+            const missLen = c - hitLen;
+            const hitColor = !hasData ? "#6b7280" : (hitPct >= 60 ? "#2ecc71" : (hitPct >= 40 ? "#f39c12" : "#e74c3c"));
+            const missStroke = hasData ? "#e74c3c" : "#374151";
+            const centerLabel = hasData ? `${hitPct.toFixed(1)}%` : "N/A";
+
+            const cpuPct = (info.cpu_pct !== null && info.cpu_pct !== undefined) ? Number(info.cpu_pct) : null;
+            const ramPct = (info.ram_pct !== null && info.ram_pct !== undefined) ? Number(info.ram_pct) : null;
+            const ramSub = (info.ram_used_mb !== null && info.ram_total_mb !== null && info.ram_used_mb !== undefined && info.ram_total_mb !== undefined)
+                ? `${Math.round(info.ram_used_mb)} / ${Math.round(info.ram_total_mb)} MB`
+                : "Agent belum kirim RAM";
+            const cpuSub = cpuPct !== null ? "Beban CPU saat ini" : "Agent belum kirim CPU";
+
+            el.classList.remove("empty");
+            el.innerHTML = `
+                <div class="pie-block">
+                    <div class="pie-wrap">
+                        <svg viewBox="0 0 100 100" aria-label="Cache Hit Ratio ${hitPct.toFixed(1)}%">
+                            <circle cx="50" cy="50" r="${r}" fill="none" stroke="${missStroke}" stroke-width="14"
+                                    stroke-dasharray="${c.toFixed(2)}" stroke-dashoffset="0"></circle>
+                            <circle cx="50" cy="50" r="${r}" fill="none" stroke="#2ecc71" stroke-width="14"
+                                    stroke-dasharray="${hitLen.toFixed(2)} ${missLen.toFixed(2)}" stroke-dashoffset="0"></circle>
+                        </svg>
+                        <div class="pie-center">
+                            <div class="pie-pct" style="color:${hitColor}">${centerLabel}</div>
+                            <div class="pie-sub">Cache Hit</div>
+                        </div>
+                    </div>
+                    <div class="pie-legend">
+                        <div class="pie-title">Hit vs Miss</div>
+                        <div class="pie-legend-row">
+                            <span><span class="pie-dot" style="background:#2ecc71"></span>Hit</span>
+                            <strong>${fmtShort(hits)} (${hitPct.toFixed(1)}%)</strong>
+                        </div>
+                        <div class="pie-legend-row">
+                            <span><span class="pie-dot" style="background:#e74c3c"></span>Miss</span>
+                            <strong>${fmtShort(miss)} (${missPct.toFixed(1)}%)</strong>
+                        </div>
+                    </div>
+                </div>
+                <div class="sys-mini-grid">
+                    <div class="sys-stat">
+                        <div class="sys-stat-label">Uptime</div>
+                        <div class="sys-stat-val">${fmtUptime(info.uptime_sec)}</div>
+                        <div class="sys-stat-sub">Status aktif node</div>
+                    </div>
+                    <div class="sys-stat">
+                        <div class="sys-stat-label">CPU Usage</div>
+                        <div class="sys-stat-val" style="color:${usageColor(cpuPct)}">${cpuPct !== null ? cpuPct.toFixed(1) + "%" : "-"}</div>
+                        <div class="bar-track"><div class="bar-fill" style="width:${cpuPct !== null ? Math.min(100, cpuPct).toFixed(1) : 0}%;background:${usageColor(cpuPct)}"></div></div>
+                        <div class="sys-stat-sub">${cpuSub}</div>
+                    </div>
+                    <div class="sys-stat">
+                        <div class="sys-stat-label">RAM Usage</div>
+                        <div class="sys-stat-val" style="color:${usageColor(ramPct)}">${ramPct !== null ? ramPct.toFixed(1) + "%" : "-"}</div>
+                        <div class="bar-track"><div class="bar-fill" style="width:${ramPct !== null ? Math.min(100, ramPct).toFixed(1) : 0}%;background:${usageColor(ramPct)}"></div></div>
+                        <div class="sys-stat-sub">${ramSub}</div>
+                    </div>
+                </div>
+            `;
+        }
+
+        function setNodeStatus(nodeId, state, info) {
+            const dot = document.getElementById("dot-" + nodeId);
+            const txt = document.getElementById("txt-" + nodeId);
+            const badge = document.getElementById("badge-" + nodeId);
+            if (dot && txt) {
+                dot.className = "status-dot " + state;
+                txt.className = "status-text " + state;
+                txt.textContent = state;
+            }
+            if (badge) {
+                badge.className = "badge " + state;
+                badge.textContent = state === "online" ? "ONLINE" : "OFFLINE";
+            }
+            renderPieChart(nodeId, info);
+        }
+
+        async function loadStatus() {
+            try {
+                const res = await fetch("status.json?t=" + Date.now(), { cache: "no-store" });
+                const data = await res.json();
+                document.getElementById("lastUpdated").textContent = data.updated_at || data.updated || "-";
+
+                if (Array.isArray(data.nodes)) {
+                    data.nodes.forEach(item => {
+                        const state = item.online ? "online" : "offline";
+                        setNodeStatus(item.id, state, item);
+                    });
+                } else if (data.nodes && typeof data.nodes === "object") {
+                    for (const [node, state] of Object.entries(data.nodes)) {
+                        setNodeStatus(node, state, null);
+                    }
+                }
+            } catch (e) {
+                console.warn("Status JSON belum tersedia.");
+            }
+        }
+
+        function showTab(period) {
+            currentPeriod = period;
+            buildGraphCards(period);
+            document.querySelectorAll(".tabs button").forEach(btn => btn.classList.remove("active"));
+            document.getElementById("btn-" + period).classList.add("active");
+        }
+
+        function refreshAll() {
+            buildGraphCards(currentPeriod);
+            loadStatus();
+        }
+
+        function filterNode(sectionId, navEl) {
+            currentSection = sectionId;
+            document.querySelectorAll(".nav-item").forEach(item => item.classList.remove("active"));
+            navEl.classList.add("active");
+            document.querySelector(".content").classList.toggle("single-view", sectionId !== "all");
+            document.querySelectorAll(".node-section").forEach(sec => {
+                sec.classList.toggle("hidden", sectionId !== "all" && sec.id !== sectionId);
+            });
+            buildGraphCards(currentPeriod);
+            if (window.innerWidth <= 860) document.getElementById("sidebar").classList.remove("open");
+        }
+
+        function toggleSidebar() { document.getElementById("sidebar").classList.toggle("open"); }
+        function zoomImage(img) {
+            document.getElementById("modalImg").src = img.src;
+            document.getElementById("zoomModal").classList.add("show");
+        }
+        function closeZoom() { document.getElementById("zoomModal").classList.remove("show"); }
+        document.addEventListener("keydown", e => { if (e.key === "Escape") closeZoom(); });
+
+        buildGraphCards(currentPeriod);
+        loadStatus();
+        // Auto-refresh setiap 5 menit tanpa reload penuh agar tab & filter node tetap terjaga
+        setInterval(() => {
+            if (!document.getElementById("zoomModal").classList.contains("show")) {
+                refreshAll();
+            }
+        }, 300000);
+    </script>
+</body>
+</html>

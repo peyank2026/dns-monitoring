@@ -1,0 +1,53 @@
+[
+  {
+    "id": "dnsdist1",
+    "name": "DNSdist 1 - Packet Cache",
+    "title": "DNSdist 1 - Packet Cache (Local)",
+    "engine": "DNSdist",
+    "os": "Ubuntu",
+    "role": "Frontend LB + Packet Cache",
+    "url": "http://127.0.0.1:8083/api/v1/servers/localhost/statistics",
+    "format": "dnsdist",
+    "api_key": "GantiAPIKeyKuat"
+  },
+  {
+    "id": "unbound1",
+    "name": "DNS 1 - Unbound Lokal",
+    "title": "DNS 1 - Unbound Resolver (Local)",
+    "engine": "Unbound",
+    "os": "Ubuntu",
+    "role": "Primary Recursive",
+    "url": "local",
+    "format": "unbound_local"
+  },
+  {
+    "id": "unbound2",
+    "name": "DNS 2 - Unbound Remote",
+    "title": "DNS 2 - Unbound Resolver (resolver2.sli.id)",
+    "engine": "Unbound",
+    "os": "Remote",
+    "role": "Secondary Recursive",
+    "url": "http://160.22.6.39:9100",
+    "format": "agent"
+  },
+  {
+    "id": "bind1",
+    "name": "DNS 3 - BIND9 (ns3)",
+    "title": "DNS 3 - BIND9 Remote (ns3)",
+    "engine": "BIND9",
+    "os": "Ubuntu",
+    "role": "BIND9 Recursive",
+    "url": "http://160.22.6.29:9100",
+    "format": "agent"
+  },
+  {
+    "id": "bind2",
+    "name": "DNS 4 - BIND9 (ns4)",
+    "title": "DNS 4 - BIND9 Remote (ns4.satulimanet.id)",
+    "engine": "BIND9",
+    "os": "FreeBSD",
+    "role": "BIND9 Recursive",
+    "url": "http://160.22.6.30:9100",
+    "format": "agent"
+  }
+]
