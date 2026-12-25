@@ -699,6 +699,7 @@ button.icon-btn:hover, select.ctrl-select:hover { border-color: var(--border-str
       </div>
     </div>
     <div class="topbar-right">
+      <span id="ddosBadge" class="pill live" style="cursor:pointer" onclick="setView('ddos')" title="DDoS & Anomaly Guard">GUARD: NORMAL</span>
       <span id="modeBadge" class="pill demo hide-sm">SIMULATED DEMO</span>
       <span id="hostBadge" class="pill live hide-sm">HOST LIVE</span>
       <div class="ctrl-group" id="rangeButtons">
@@ -743,6 +744,7 @@ const state = {
   range: "24h",
   data: null,
   topData: null,
+  ddosData: null,
   topFilter: "",
   topLimit: 60,
   topLoading: false,
@@ -867,6 +869,12 @@ function renderSidebar() {
     <div class="nav-item-left"><span class="dot" style="background:${state.topTracing ? PALETTE.green : PALETTE.purple}"></span><div><div class="nav-item-name">Clients &amp; Domains</div><div class="nav-item-sub">On-demand &bull; tcpdump style</div></div></div>
     <div class="nav-metric" style="color:${state.topTracing ? PALETTE.green : PALETTE.purple}">${state.topTracing ? "LIVE" : (state.topData && state.topData.captured ? state.topData.top_clients.length : "idle")}</div>
   </div>`);
+  const ddosSt = (d.ddos && d.ddos.status) || "NORMAL";
+  const ddosCol = ddosSt === "ATTACK" ? PALETTE.red : (ddosSt === "ELEVATED" ? PALETTE.amber : PALETTE.green);
+  items.push(`<div class="nav-item ${state.view === "ddos" ? "active" : ""}" onclick="setView('ddos')">
+    <div class="nav-item-left"><span class="dot" style="background:${ddosCol}"></span><div><div class="nav-item-name">DDoS &amp; Anomaly Guard</div><div class="nav-item-sub">FastNetMon-style &bull; EMA + DBR</div></div></div>
+    <div class="nav-metric" style="color:${ddosCol}">${ddosSt}</div>
+  </div>`);
   items.push(`<div class="nav-section">Infrastructure</div>`);
   items.push(`<div class="nav-item ${state.view === "system" ? "active" : ""}" onclick="setView('system')">
     <div class="nav-item-left"><span class="dot info"></span><div><div class="nav-item-name">System &amp; Network</div><div class="nav-item-sub">${d.host.latest.os}</div></div></div>
@@ -884,6 +892,7 @@ function setView(view) {
   let label = "Overview (All Nodes)";
   if (view === "system") label = "System & Network (Local Host)";
   else if (view === "clients") label = "Clients & Domains (Top IP & Tujuan Query)";
+  else if (view === "ddos") label = "DDoS & Anomaly Guard (FastNetMon-style)";
   else if (d) {
     const found = d.nodes.find(x => x.id === view);
     if (found) label = found.title;
@@ -1944,12 +1953,114 @@ setKey("KEY_BASE64_DARI_makeKey()")</pre>
   }
 }
 
+async function fetchDDoS(refreshBlocks = false) {
+  try {
+    const res = await fetch(`api/ddos?refresh_blocks=${refreshBlocks ? "1" : "0"}&t=${Date.now()}`, { cache: "no-store" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    state.ddosData = await res.json();
+    if (state.view === "ddos") renderDDoSView();
+  } catch (err) {
+    console.error("Failed to fetch ddos status:", err);
+  }
+}
+
+function renderDDoSView() {
+  const root = document.getElementById("dashboardContent");
+  if (!state.ddosData) {
+    root.innerHTML = `<div style="color:var(--text-muted);padding:32px;text-align:center;">Memuat status DDoS &amp; Anomaly Guard...</div>`;
+    fetchDDoS(false);
+    return;
+  }
+  const dd = state.ddosData;
+  const st = dd.status || "NORMAL";
+  const stColor = st === "ATTACK" ? PALETTE.red : (st === "ELEVATED" ? PALETTE.amber : PALETTE.green);
+  const snap = dd.snapshot || {};
+  const base = dd.baseline || {};
+  const thr = dd.thresholds || {};
+  const alerts = dd.active_alerts || [];
+  const blocks = dd.dyn_blocks || [];
+  const incidents = dd.incidents || [];
+
+  root.innerHTML = `
+    <div class="panel" style="margin-bottom:14px;border-left:4px solid ${stColor};">
+      <div class="panel-head">
+        <div>
+          <div class="panel-title">DDoS &amp; Anomaly Guard <span style="color:${stColor};margin-left:6px;">[${st}]</span></div>
+          <div class="panel-sub">Deteksi otomatis ala FastNetMon: Volumetric QPS/BPS, EMA Baseline Spike, NXDOMAIN Water Torture &amp; SERVFAIL</div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <button class="btn-trace" onclick="fetchDDoS(true)">Refresh Dynamic Blocks</button>
+        </div>
+      </div>
+      <div class="panel-body">
+        <div class="kpi-grid" style="margin-bottom:0;">
+          <div class="kpi-card">
+            <div class="kpi-label">Cluster QPS / EMA Baseline</div>
+            <div class="kpi-val">${fmtNum(snap.total_qps || 0, 1)} <span style="font-size:12px;color:var(--text-muted)">/ ${fmtNum(base.ema_qps || 0, 1)}</span></div>
+            <div class="kpi-sub">Hard limit: ${fmtNum(thr.qps_hard || 0, 0)} QPS &bull; Spike: ${thr.spike_multiplier || 2.8}x</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">NXDOMAIN QPS</div>
+            <div class="kpi-val">${fmtNum(snap.nxdomain_qps || 0, 1)}</div>
+            <div class="kpi-sub">Threshold: &ge; ${thr.nxdomain_pct || 35}% total QPS</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">SERVFAIL QPS</div>
+            <div class="kpi-val">${fmtNum(snap.servfail_qps || 0, 1)}</div>
+            <div class="kpi-sub">Threshold: &ge; ${thr.servfail_pct || 20}% total QPS</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Host RX / EMA</div>
+            <div class="kpi-val">${(snap.rx_mbps || 0).toFixed(1)} <span style="font-size:12px;color:var(--text-muted)">Mbps</span></div>
+            <div class="kpi-sub">Limit: ${thr.rx_mbps || 500} Mbps (EMA: ${(base.ema_rx_mbps || 0).toFixed(1)})</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Active Alerts</div>
+            <div class="kpi-val" style="color:${alerts.length ? PALETTE.red : PALETTE.green}">${alerts.length}</div>
+            <div class="kpi-sub">DynBlocks aktif: ${blocks.length}</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid-2" style="margin-bottom:14px;">
+      <div class="panel">
+        <div class="panel-head"><div class="panel-title">Active Anomaly Alerts</div><div class="panel-sub">Real-time trigger</div></div>
+        <div class="panel-body table-scroll">
+          ${alerts.length ? `<table class="data-table"><thead><tr><th>Severity</th><th>Type</th><th>Node</th><th>Message</th></tr></thead><tbody>` +
+            alerts.map(a => `<tr><td><span class="pill ${a.severity === "critical" ? "demo" : "live"}" style="background:${a.severity === "critical" ? "#ffebee" : "#fff8e1"};color:${a.severity === "critical" ? "#b71c1c" : "#e65100"};">${a.severity.toUpperCase()}</span></td><td style="font-family:var(--mono);font-size:11px;">${a.type}</td><td>${a.node}</td><td>${a.message}</td></tr>`).join("") +
+            `</tbody></table>` : `<div style="color:var(--text-muted);padding:16px;text-align:center;">Tidak ada anomali aktif. Trafik dalam batas normal.</div>`}
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><div class="panel-title">DNSdist Dynamic Blocks (showDynBlocks)</div><div class="panel-sub">${dd.dyn_blocks_error ? dd.dyn_blocks_error : (blocks.length + " IP/subnet diblokir")}</div></div>
+        <div class="panel-body table-scroll">
+          ${blocks.length ? `<table class="data-table"><thead><tr><th>Target</th><th>TTL (s)</th><th>Blocks</th><th>Action</th><th>Reason</th></tr></thead><tbody>` +
+            blocks.map(b => `<tr><td style="font-family:var(--mono)">${b.target}</td><td>${b.seconds}</td><td>${b.blocks}</td><td>${b.action}</td><td>${b.reason}</td></tr>`).join("") +
+            `</tbody></table>` : `<div style="color:var(--text-muted);padding:16px;text-align:center;">Belum ada IP di Dynamic Block list (klik Refresh Dynamic Blocks pada mode live).</div>`}
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head"><div class="panel-title">Recent Incident Log (Last 50)</div><div class="panel-sub">Riwayat deteksi serangan &amp; lonjakan anomali</div></div>
+      <div class="panel-body table-scroll">
+        ${incidents.length ? `<table class="data-table"><thead><tr><th>Time</th><th>Status</th><th>Cluster QPS</th><th>NXDOMAIN QPS</th><th>RX Mbps</th><th>Summary</th></tr></thead><tbody>` +
+          incidents.map(inc => `<tr><td style="font-family:var(--mono);white-space:nowrap;">${inc.time_str}</td><td><strong style="color:${inc.severity === "critical" ? PALETTE.red : PALETTE.amber}">${inc.status}</strong></td><td>${inc.total_qps}</td><td>${inc.nxdomain_qps}</td><td>${inc.rx_mbps}</td><td>${inc.summary}</td></tr>`).join("") +
+          `</tbody></table>` : `<div style="color:var(--text-muted);padding:16px;text-align:center;">Belum ada insiden tercatat sejak server dijalankan.</div>`}
+      </div>
+    </div>
+  `;
+}
+
 function renderDashboard() {
   const d = state.data;
   if (!d) return;
   state.charts = {};
   if (state.view === "overview") renderOverview(d);
   else if (state.view === "clients") renderClientsView();
+  else if (state.view === "ddos") renderDDoSView();
   else if (state.view === "system") renderSystem(d);
   else {
     const n = d.nodes.find(x => x.id === state.view);
@@ -1979,8 +2090,24 @@ async function fetchAndRender() {
     const hb = document.getElementById("hostBadge");
     hb.textContent = state.data.host.latest.live ? "HOST LIVE" : "HOST SIM";
     hb.className = "pill " + (state.data.host.latest.live ? "live" : "demo") + " hide-sm";
+    const db = document.getElementById("ddosBadge");
+    if (db && state.data.ddos) {
+      const dst = state.data.ddos.status || "NORMAL";
+      db.textContent = `GUARD: ${dst}`;
+      db.className = "pill " + (dst === "NORMAL" ? "live" : "demo");
+      if (dst === "ATTACK") {
+        db.style.background = "#ffebee";
+        db.style.color = "#b71c1c";
+        db.style.borderColor = "#e57373";
+      } else {
+        db.style.background = "";
+        db.style.color = "";
+        db.style.borderColor = "";
+      }
+    }
     renderSidebar();
-    if (state.view !== "clients") renderDashboard();
+    if (state.view === "ddos") fetchDDoS(false);
+    else if (state.view !== "clients") renderDashboard();
   } catch (err) {
     console.error("Failed to load metrics:", err);
     if (!state.data) {

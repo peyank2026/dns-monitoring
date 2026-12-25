@@ -42,6 +42,7 @@ BASE_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(BASE_DIR))
 from parsers import parse_payload, parse_unbound_control_output  # noqa: E402
 from top_collector import TopCollector  # noqa: E402
+from ddos_detector import DDoSDetector  # noqa: E402
 
 HOST = os.environ.get("DASH_HOST", "127.0.0.1")
 PORT = int(os.environ.get("DASH_PORT", "8080"))
@@ -1133,9 +1134,35 @@ class MonitoringStore:
                 "nodes": nodes_payload,
             }
 
+    def get_ddos_inputs(self) -> Tuple[List[dict], dict]:
+        with self.lock:
+            nodes_latest = []
+            for n in self.nodes:
+                nid = n["id"]
+                if n["is_live"]:
+                    st = self.node_state[nid]
+                    nodes_latest.append({
+                        "id": nid,
+                        "name": n["name"],
+                        "online": bool(st.get("online")),
+                        "latest": st.get("latest") or {},
+                    })
+                else:
+                    ring = self.live_ring.get(nid)
+                    lat = ring[-1] if ring else {}
+                    nodes_latest.append({
+                        "id": nid,
+                        "name": n["name"],
+                        "online": True,
+                        "latest": lat,
+                    })
+            return nodes_latest, dict(self.latest_host)
+
 
 STORE = MonitoringStore()
 TOP = TopCollector(is_live_mode=STORE.is_live_mode)
+DDOS = DDoSDetector(is_live_mode=STORE.is_live_mode)
+DDOS.evaluate(*STORE.get_ddos_inputs())
 
 
 def _bg_loop():
@@ -1143,6 +1170,7 @@ def _bg_loop():
         time.sleep(POLL_INTERVAL)
         try:
             STORE.tick()
+            DDOS.evaluate(*STORE.get_ddos_inputs())
         except Exception as exc:
             print(f"[warn] collector tick failed: {exc}", file=sys.stderr, flush=True)
 
@@ -1215,7 +1243,20 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if path == "/api/metrics":
             qs = parse_qs(parsed.query)
             range_key = qs.get("range", ["24h"])[0]
-            self._send_json(200, STORE.get_metrics_payload(range_key))
+            payload = STORE.get_metrics_payload(range_key)
+            ddos_snap = DDOS.get_payload(refresh_blocks=False)
+            payload["ddos"] = {
+                "status": ddos_snap["status"],
+                "active_alerts": len(ddos_snap["active_alerts"]),
+                "ema_qps": ddos_snap["baseline"]["ema_qps"],
+            }
+            self._send_json(200, payload)
+            return
+
+        if path == "/api/ddos":
+            qs = parse_qs(parsed.query)
+            refresh_blocks = qs.get("refresh_blocks", ["0"])[0] == "1"
+            self._send_json(200, DDOS.get_payload(refresh_blocks=refresh_blocks))
             return
 
         if path == "/health":
