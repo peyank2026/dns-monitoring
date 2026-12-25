@@ -31,8 +31,9 @@ def _env_float(name: str, default: float) -> float:
 
 
 DDOS_QPS_THRESHOLD = _env_float("DDOS_QPS_THRESHOLD", 15000.0)
-DDOS_SPIKE_MULTIPLIER = _env_float("DDOS_SPIKE_MULTIPLIER", 2.8)
-DDOS_MIN_SPIKE_QPS = _env_float("DDOS_MIN_SPIKE_QPS", 500.0)
+DDOS_SPIKE_MULTIPLIER = _env_float("DDOS_SPIKE_MULTIPLIER", 3.0)
+DDOS_MIN_SPIKE_QPS = _env_float("DDOS_MIN_SPIKE_QPS", 2500.0)
+DDOS_WARMUP_SAMPLES = int(_env_float("DDOS_WARMUP_SAMPLES", 6.0))
 DDOS_NXDOMAIN_PCT = _env_float("DDOS_NXDOMAIN_PCT", 35.0)
 DDOS_MIN_NXDOMAIN_QPS = _env_float("DDOS_MIN_NXDOMAIN_QPS", 100.0)
 DDOS_SERVFAIL_PCT = _env_float("DDOS_SERVFAIL_PCT", 20.0)
@@ -73,6 +74,7 @@ class DDoSDetector:
         self.lock = threading.Lock()
         self.ema_qps: Optional[float] = None
         self.ema_rx_mbps: Optional[float] = None
+        self.warmup_count: int = 0
         self.status: str = "NORMAL"  # NORMAL | ELEVATED | ATTACK
         self.active_alerts: List[dict] = []
         self.incidents: deque = deque(maxlen=50)
@@ -129,13 +131,20 @@ class DDoSDetector:
         tx_mbps = float(host_latest.get("net_tx_mbps", 0.0) or 0.0)
 
         with self.lock:
-            if self.ema_qps is None:
-                self.ema_qps = total_qps
+            if total_qps > 0:
+                self.warmup_count += 1
+            in_warmup = self.warmup_count <= DDOS_WARMUP_SAMPLES
+
+            if self.ema_qps is None or (in_warmup and total_qps > 0):
+                if self.ema_qps is None:
+                    self.ema_qps = total_qps if total_qps > 0 else None
+                else:
+                    self.ema_qps = 0.5 * self.ema_qps + 0.5 * total_qps
             if self.ema_rx_mbps is None:
                 self.ema_rx_mbps = rx_mbps
 
-            # 1. Cluster QPS spike vs EMA baseline
-            if total_qps >= DDOS_MIN_SPIKE_QPS and self.ema_qps > 10.0:
+            # 1. Cluster QPS spike vs EMA baseline (skip during initial warmup)
+            if not in_warmup and total_qps >= DDOS_MIN_SPIKE_QPS and (self.ema_qps or 0.0) > 10.0:
                 ratio = total_qps / self.ema_qps
                 if ratio >= DDOS_SPIKE_MULTIPLIER:
                     alerts.append({
@@ -192,11 +201,13 @@ class DDoSDetector:
             has_warn = any(a["severity"] == "warning" for a in alerts)
             new_status = "ATTACK" if has_crit else ("ELEVATED" if has_warn else "NORMAL")
 
-            # Update EMA baseline only during NORMAL state so attack traffic doesn't skew baseline
-            if new_status == "NORMAL":
+            # Update EMA baseline during NORMAL state (and skip updating if already initialized as None)
+            if new_status == "NORMAL" and not in_warmup:
                 alpha = 0.08
-                self.ema_qps = (1.0 - alpha) * self.ema_qps + alpha * total_qps
-                self.ema_rx_mbps = (1.0 - alpha) * self.ema_rx_mbps + alpha * rx_mbps
+                if self.ema_qps is not None:
+                    self.ema_qps = (1.0 - alpha) * self.ema_qps + alpha * total_qps
+                if self.ema_rx_mbps is not None:
+                    self.ema_rx_mbps = (1.0 - alpha) * self.ema_rx_mbps + alpha * rx_mbps
 
             if alerts:
                 inc_key = "|".join(sorted(a["id"] for a in alerts))
