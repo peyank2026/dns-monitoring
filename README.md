@@ -121,7 +121,7 @@ sudo systemctl restart dns-dashboard   # perlu hanya jika server.py / parsers.py
 | `DNSDIST_API_KEY` | *(kosong)* | API Key global header `X-API-Key` untuk dnsdist |
 | `UNBOUND_CONTROL` | `unbound-control` | Path binary `unbound-control` untuk `unbound_local` |
 | `UNBOUND_CONF` | *(kosong)* | Path `unbound.conf` opsional (`-c`) |
-| `DNSDIST_TOP_ENABLED` | `auto` | Aktifkan/matikan polling ring buffer `dnsdist -c` (`0` untuk off) |
+| `DNSDIST_TOP_ENABLED` | `on_demand` | Mode ring buffer `dnsdist -c` (`on_demand` = seperti `tcpdump`, `auto` = background, `0` = off) |
 | `DNSDIST_TOP_LIMIT` | `20` | Jumlah baris Top Clients / Domains / RCODE |
 | `DNSDIST_TOP_INTERVAL` | `15` | Interval polling `dnsdist -c` (detik) |
 | `DNSDIST_CONF` | *(kosong)* | Path `dnsdist.conf` opsional (`-C`) |
@@ -135,7 +135,7 @@ python3 local-dashboard/server.py
 - `/` — Grafana-style live dashboard
 - `/classic` — tampilan klasik MRTG (`server/index.html`)
 - `/api/metrics?range=15m|1h|6h|24h|7d|30d` — data *time-series* cluster + host
-- `/api/top` — *Top Client IPs*, *Top Queried Domains*, *Top NXDOMAIN/SERVFAIL*, dan *Recent Queries* dari ring buffer `dnsdist -c`
+- `/api/top` — *on-demand* (`tcpdump`-style): tanpa parameter mengembalikan cache terakhir; `?refresh=1&q=<ip_or_domain>&limit=<N>` mengambil snapshot baru (`topClients`, `topQueries`, `topResponses`, `grepq`); `?trace=1` khusus refresh `grepq`; `?clear=1` membersihkan cache
 - `/api/nodes` — status koneksi, format terdeteksi, error terakhir, dan jumlah sampel SQLite
 - `/status.json` (alias `/api/status`) — ringkasan status node (kompatibel skema `unbound-graph.sh`)
 - `/health` — health check server

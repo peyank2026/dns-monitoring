@@ -598,6 +598,34 @@ button.icon-btn:hover, select.ctrl-select:hover { border-color: var(--border-str
 .rc-badge.SERVFAIL { color: var(--red); border-color: rgba(242,73,92,0.45); background: rgba(242,73,92,0.12); }
 .rc-badge.REFUSED { color: #f472b6; border-color: rgba(244,114,182,0.4); background: rgba(244,114,182,0.12); }
 .rc-badge.OTHER { color: var(--text-muted); border-color: var(--border); background: var(--bg-control); }
+.btn-capture {
+  background: var(--blue);
+  color: #fff;
+  border: 1px solid rgba(87,148,242,0.6);
+  border-radius: 4px;
+  padding: 5px 11px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  height: 28px;
+}
+.btn-capture:hover { filter: brightness(1.1); }
+.btn-trace {
+  background: rgba(115,191,105,0.14);
+  color: var(--green);
+  border: 1px solid rgba(115,191,105,0.45);
+  border-radius: 4px;
+  padding: 5px 11px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  height: 28px;
+}
+.btn-trace.running {
+  background: rgba(242,73,92,0.16);
+  color: var(--red);
+  border-color: rgba(242,73,92,0.5);
+}
 .table-scroll { max-height: 380px; overflow-y: auto; }
 .help-pre {
   background: #0d0f13;
@@ -704,6 +732,10 @@ const state = {
   data: null,
   topData: null,
   topFilter: "",
+  topLimit: 60,
+  topLoading: false,
+  topTracing: false,
+  topTraceTimer: null,
   timer: null,
   hiddenSeries: {}, // chartId -> Set(seriesKey)
   charts: {},       // chartId -> chartConfig
@@ -820,8 +852,8 @@ function renderSidebar() {
   });
   items.push(`<div class="nav-section">Analytics</div>`);
   items.push(`<div class="nav-item ${state.view === "clients" ? "active" : ""}" onclick="setView('clients')">
-    <div class="nav-item-left"><span class="dot" style="background:${PALETTE.purple}"></span><div><div class="nav-item-name">Clients &amp; Domains</div><div class="nav-item-sub">Top IP &amp; Tujuan Query</div></div></div>
-    <div class="nav-metric" style="color:${PALETTE.purple}">${state.topData && state.topData.available ? state.topData.top_clients.length : "top"}</div>
+    <div class="nav-item-left"><span class="dot" style="background:${state.topTracing ? PALETTE.green : PALETTE.purple}"></span><div><div class="nav-item-name">Clients &amp; Domains</div><div class="nav-item-sub">On-demand &bull; tcpdump style</div></div></div>
+    <div class="nav-metric" style="color:${state.topTracing ? PALETTE.green : PALETTE.purple}">${state.topTracing ? "LIVE" : (state.topData && state.topData.captured ? state.topData.top_clients.length : "idle")}</div>
   </div>`);
   items.push(`<div class="nav-section">Infrastructure</div>`);
   items.push(`<div class="nav-item ${state.view === "system" ? "active" : ""}" onclick="setView('system')">
@@ -832,6 +864,9 @@ function renderSidebar() {
 }
 
 function setView(view) {
+  if (state.view === "clients" && view !== "clients" && state.topTracing) {
+    stopTopTrace(false);
+  }
   state.view = view;
   const d = state.data;
   let label = "Overview (All Nodes)";
@@ -1643,7 +1678,64 @@ function escHtml(s) {
 
 function setTopFilter(val) {
   state.topFilter = val || "";
+  if (state.view === "clients") {
+    if (state.topTracing) captureTopNow(false);
+    else renderClientsView();
+  }
+}
+
+async function captureTopNow(includeTops = true) {
+  if (state.topLoading) return;
+  state.topLoading = true;
+  if (state.view === "clients" && includeTops) renderClientsView();
+  try {
+    const q = encodeURIComponent(state.topFilter.trim());
+    const lim = encodeURIComponent(state.topLimit);
+    const qs = includeTops ? `refresh=1&q=${q}&limit=${lim}` : `trace=1&q=${q}&limit=${lim}`;
+    const res = await fetch(`api/top?${qs}&t=${Date.now()}`, { cache: "no-store" });
+    if (res.ok) state.topData = await res.json();
+  } catch (err) {
+    console.error("top capture failed:", err);
+  } finally {
+    state.topLoading = false;
+    if (state.view === "clients") renderClientsView();
+    renderSidebar();
+  }
+}
+
+async function clearTopCapture() {
+  stopTopTrace(false);
+  state.topFilter = "";
+  try {
+    const res = await fetch(`api/top?clear=1&t=${Date.now()}`, { cache: "no-store" });
+    if (res.ok) state.topData = await res.json();
+  } catch (err) {}
   if (state.view === "clients") renderClientsView();
+  renderSidebar();
+}
+
+function toggleTopTrace() {
+  if (state.topTracing) stopTopTrace(true);
+  else startTopTrace();
+}
+
+function startTopTrace() {
+  state.topTracing = true;
+  captureTopNow(true);
+  if (state.topTraceTimer) clearInterval(state.topTraceTimer);
+  state.topTraceTimer = setInterval(() => {
+    if (state.view !== "clients") { stopTopTrace(false); return; }
+    captureTopNow(false);
+  }, 2000);
+  renderSidebar();
+  if (state.view === "clients") renderClientsView();
+}
+
+function stopTopTrace(rerender = true) {
+  state.topTracing = false;
+  if (state.topTraceTimer) { clearInterval(state.topTraceTimer); state.topTraceTimer = null; }
+  if (rerender && state.view === "clients") renderClientsView();
+  renderSidebar();
 }
 
 function rankTableHtml(rows, color, keyLabel) {
@@ -1676,12 +1768,45 @@ function renderClientsView() {
   const caretPos = activeSearch ? document.activeElement.selectionStart : null;
   const t = state.topData;
   const el = document.getElementById("dashboardContent");
-  if (!t) {
-    el.innerHTML = `<div style="color:var(--text-muted);padding:32px;text-align:center;">Memuat Top Clients &amp; Domains...</div>`;
+
+  const toolbarHtml = `<div class="panel">
+    <div class="panel-body" style="padding:8px 12px;">
+      <div class="top-toolbar">
+        <input class="top-search" id="topSearchInput" type="text" placeholder="Filter IP/domain (mis. 160.22.6.219 atau google.com)..." value="${escHtml(state.topFilter)}"
+          oninput="state.topFilter=this.value;"
+          onkeydown="if(event.key==='Enter'){captureTopNow(true);}" />
+        <select class="ctrl-select" onchange="state.topLimit=Number(this.value);" title="Jumlah baris grepq">
+          <option value="30" ${state.topLimit===30?"selected":""}>30 rows</option>
+          <option value="60" ${state.topLimit===60?"selected":""}>60 rows</option>
+          <option value="120" ${state.topLimit===120?"selected":""}>120 rows</option>
+          <option value="200" ${state.topLimit===200?"selected":""}>200 rows</option>
+        </select>
+        <button class="btn-capture" onclick="captureTopNow(true)">${state.topLoading ? "Capturing..." : "Capture Now"}</button>
+        <button class="btn-trace ${state.topTracing ? "running" : ""}" onclick="toggleTopTrace()">${state.topTracing ? "&#9632; Stop Trace" : "&#9654; Start Live Trace"}</button>
+        <button class="icon-btn" onclick="clearTopCapture()" title="Bersihkan hasil capture">Clear</button>
+        <span style="margin-left:auto;font-size:11px;color:var(--text-muted)">
+          ${state.topTracing ? `<span class="panel-badge online">TRACING 2s</span>` : `<span class="panel-badge">IDLE (0 beban)</span>`}
+        </span>
+      </div>
+    </div>
+  </div>`;
+
+  if (!t || !t.captured) {
+    el.innerHTML = `${toolbarHtml}
+    <div class="panel">
+      <div class="panel-body" style="padding:36px 20px;text-align:center;color:var(--text-muted);">
+        <div style="font-size:14px;font-weight:600;color:var(--text-strong);margin-bottom:6px;">Mode On-Demand (Seperti <code>tcpdump</code>)</div>
+        <div style="font-size:12px;max-width:560px;margin:0 auto;line-height:1.55;">
+          Tidak ada polling <code>dnsdist -c</code> di background agar beban server tetap <strong>nol saat tidak dipakai</strong>.<br>
+          Klik <strong>Capture Now</strong> untuk mengambil snapshot sekali, atau <strong>&#9654; Start Live Trace</strong> untuk memantau paket <code>IP &rarr; Domain</code> secara live tiap 2 detik (otomatis berhenti saat Anda pindah menu).
+        </div>
+      </div>
+    </div>`;
+    if (activeSearch) { const inp = document.getElementById("topSearchInput"); if (inp) { inp.focus(); if (caretPos !== null) inp.setSelectionRange(caretPos, caretPos); } }
     return;
   }
   if (!t.available) {
-    el.innerHTML = `<div class="panel">
+    el.innerHTML = `${toolbarHtml}<div class="panel">
       <div class="panel-head"><div class="panel-title">Top Clients &amp; Domains — Belum Aktif</div><span class="panel-badge offline">UNAVAILABLE</span></div>
       <div class="panel-body">
         <div class="node-error-note">Error: ${escHtml(t.error || "dnsdist console tidak tersedia")}</div>
@@ -1764,19 +1889,11 @@ setKey("KEY_BASE64_DARI_makeKey()")</pre>
       </div>
     </div>
 
-    <div class="panel">
-      <div class="panel-body" style="padding:8px 12px;">
-        <div class="top-toolbar">
-          <input class="top-search" id="topSearchInput" type="text" placeholder="Filter IP client, domain, atau RCODE..." value="${escHtml(state.topFilter)}" oninput="state.topFilter=this.value;clearTimeout(window._tfT);window._tfT=setTimeout(renderClientsView,120);" />
-          ${state.topFilter ? `<button class="icon-btn" onclick="setTopFilter('')">Reset Filter</button>` : ""}
-          <span style="margin-left:auto;display:flex;align-items:center;gap:8px;font-size:11px;color:var(--text-muted)">Klik IP/domain mana saja untuk filter ${srcBadge}</span>
-        </div>
-      </div>
-    </div>
+    ${toolbarHtml}
 
     <div class="grid-2">
       <div class="panel">
-        <div class="panel-head"><div class="panel-title">Top Client IPs &mdash; Dari IP Mana</div><span class="panel-badge">${t.top_clients.length} IP</span></div>
+        <div class="panel-head"><div class="panel-title">Top Client IPs &mdash; Dari IP Mana ${srcBadge}</div><span class="panel-badge">${t.top_clients.length} IP</span></div>
         <div class="panel-body">${rankTableHtml(t.top_clients, PALETTE.blue, "Client IP")}</div>
       </div>
       <div class="panel">
@@ -1832,15 +1949,9 @@ function renderDashboard() {
 /* Fetch & Controls */
 async function fetchAndRender() {
   try {
-    const [res, topRes] = await Promise.all([
-      fetch(`api/metrics?range=${encodeURIComponent(state.range)}&t=${Date.now()}`, { cache: "no-store" }),
-      fetch(`api/top?t=${Date.now()}`, { cache: "no-store" }).catch(() => null),
-    ]);
+    const res = await fetch(`api/metrics?range=${encodeURIComponent(state.range)}&t=${Date.now()}`, { cache: "no-store" });
     if (!res.ok) throw new Error(`HTTP ${res.status} (${res.url})`);
     state.data = await res.json();
-    if (topRes && topRes.ok) {
-      state.topData = await topRes.json();
-    }
     document.getElementById("lastSync").textContent = (state.data.updated_at || "-").split(" ").slice(1, 3).join(" ");
     const mb = document.getElementById("modeBadge");
     if (state.data.data_mode === "live") {
@@ -1857,7 +1968,7 @@ async function fetchAndRender() {
     hb.textContent = state.data.host.latest.live ? "HOST LIVE" : "HOST SIM";
     hb.className = "pill " + (state.data.host.latest.live ? "live" : "demo") + " hide-sm";
     renderSidebar();
-    renderDashboard();
+    if (state.view !== "clients") renderDashboard();
   } catch (err) {
     console.error("Failed to load metrics:", err);
     if (!state.data) {

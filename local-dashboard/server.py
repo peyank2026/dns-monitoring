@@ -1191,7 +1191,25 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/top":
-            self._send_json(200, TOP.get())
+            qs = parse_qs(parsed.query)
+            if qs.get("clear", ["0"])[0] == "1":
+                self._send_json(200, TOP.clear())
+                return
+            do_refresh = qs.get("refresh", ["0"])[0] == "1"
+            trace_only = qs.get("trace", ["0"])[0] == "1"
+            q_filter = qs.get("q", [""])[0]
+            try:
+                g_limit = int(qs.get("limit", ["60"])[0])
+            except ValueError:
+                g_limit = 60
+            try:
+                t_limit = int(qs.get("top", ["20"])[0])
+            except ValueError:
+                t_limit = 20
+            if do_refresh or trace_only:
+                self._send_json(200, TOP.capture_now(q_filter, g_limit, t_limit, trace_only=trace_only))
+            else:
+                self._send_json(200, TOP.get())
             return
 
         if path == "/api/metrics":
