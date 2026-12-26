@@ -38,8 +38,9 @@ MIKROTIK_PASS="${MIKROTIK_PASS:-}"
 MIKROTIK_SSH_KEY="${MIKROTIK_SSH_KEY:-}"
 MIKROTIK_MODE="${MIKROTIK_MODE:-address-list}"
 MIKROTIK_LIST="${MIKROTIK_LIST:-ddos_blackhole}"
-MIKROTIK_PORT="${MIKROTIK_PORT:-443}"
+MIKROTIK_PORT="${MIKROTIK_PORT:-}"
 MIKROTIK_ROS_VER="${MIKROTIK_ROS_VER:-7}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 if [[ -z "$IP" ]]; then
   echo "Usage: $0 <ip> <direction> <pps> <ban|unban>" >&2
@@ -60,8 +61,23 @@ send_webhook() {
 mikrotik_blackhole() {
   [[ -z "$MIKROTIK_HOST" ]] && return 0
   local act="$1"
-  if [[ "$MIKROTIK_METHOD" == "rest" ]]; then
-    local base="https://${MIKROTIK_HOST}:${MIKROTIK_PORT}/rest"
+  if [[ "$MIKROTIK_METHOD" == "api-ssl" || "$MIKROTIK_METHOD" == "api" ]]; then
+    local port="${MIKROTIK_PORT:-8729}"
+    local ssl_flag="--ssl"
+    if [[ "$MIKROTIK_METHOD" == "api" ]]; then
+      port="${MIKROTIK_PORT:-8728}"
+      ssl_flag=""
+    fi
+    python3 "${SCRIPT_DIR}/mikrotik_api.py" \
+      --host "$MIKROTIK_HOST" --port "$port" $ssl_flag \
+      --user "$MIKROTIK_USER" --pass "$MIKROTIK_PASS" \
+      --ros-ver "$MIKROTIK_ROS_VER" --mode "$MIKROTIK_MODE" \
+      --list "$MIKROTIK_LIST" --action "$act" \
+      --ip "$IP" --pps "$PPS" --timeout "$BAN_TIMEOUT" >>"$LOG_FILE" 2>&1 || true
+    log_msg "mikrotik ${MIKROTIK_METHOD} v${MIKROTIK_ROS_VER} ${MIKROTIK_MODE} ${act}"
+  elif [[ "$MIKROTIK_METHOD" == "rest" ]]; then
+    local port="${MIKROTIK_PORT:-443}"
+    local base="https://${MIKROTIK_HOST}:${port}/rest"
     if [[ "$act" == "ban" ]]; then
       if [[ "$MIKROTIK_MODE" == "route" ]]; then
         curl -skf -u "${MIKROTIK_USER}:${MIKROTIK_PASS}" -X PUT "${base}/ip/route" \
