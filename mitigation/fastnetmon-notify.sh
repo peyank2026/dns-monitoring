@@ -39,6 +39,7 @@ MIKROTIK_SSH_KEY="${MIKROTIK_SSH_KEY:-}"
 MIKROTIK_MODE="${MIKROTIK_MODE:-address-list}"
 MIKROTIK_LIST="${MIKROTIK_LIST:-ddos_blackhole}"
 MIKROTIK_PORT="${MIKROTIK_PORT:-443}"
+MIKROTIK_ROS_VER="${MIKROTIK_ROS_VER:-7}"
 
 if [[ -z "$IP" ]]; then
   echo "Usage: $0 <ip> <direction> <pps> <ban|unban>" >&2
@@ -85,17 +86,19 @@ mikrotik_blackhole() {
       log_msg "mikrotik REST ${MIKROTIK_MODE} blackhole removed"
     fi
   elif [[ "$MIKROTIK_METHOD" == "ssh" ]]; then
-    local ssh_opts=(-o StrictHostKeyChecking=accept-new -o ConnectTimeout=3)
+    local ssh_opts=(-o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=4)
     [[ -n "$MIKROTIK_SSH_KEY" ]] && ssh_opts+=(-i "$MIKROTIK_SSH_KEY")
     if [[ "$act" == "ban" ]]; then
       if [[ "$MIKROTIK_MODE" == "route" ]]; then
+        local bh_arg="blackhole=yes"
+        [[ "$MIKROTIK_ROS_VER" == "6" ]] && bh_arg="type=blackhole"
         ssh "${ssh_opts[@]}" "${MIKROTIK_USER}@${MIKROTIK_HOST}" \
-          "/ip route add dst-address=${IP}/32 blackhole=yes comment=\"fnm-ddos:${IP}\"" >/dev/null 2>&1 || true
+          "/ip route add dst-address=${IP}/32 ${bh_arg} comment=\"fnm-ddos:${IP}\"" >>"$LOG_FILE" 2>&1 || true
       else
         ssh "${ssh_opts[@]}" "${MIKROTIK_USER}@${MIKROTIK_HOST}" \
-          "/ip firewall address-list add list=${MIKROTIK_LIST} address=${IP} timeout=${BAN_TIMEOUT} comment=\"fnm-ddos:${PPS}pps\"" >/dev/null 2>&1 || true
+          "/ip firewall address-list add list=${MIKROTIK_LIST} address=${IP} timeout=${BAN_TIMEOUT} comment=\"fnm-ddos:${PPS}pps\"" >>"$LOG_FILE" 2>&1 || true
       fi
-      log_msg "mikrotik SSH ${MIKROTIK_MODE} blackhole added"
+      log_msg "mikrotik SSH v${MIKROTIK_ROS_VER} ${MIKROTIK_MODE} blackhole added"
     elif [[ "$act" == "unban" ]]; then
       if [[ "$MIKROTIK_MODE" == "route" ]]; then
         ssh "${ssh_opts[@]}" "${MIKROTIK_USER}@${MIKROTIK_HOST}" \
