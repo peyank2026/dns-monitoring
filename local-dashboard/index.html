@@ -955,11 +955,20 @@ function drawSparkline(canvas, values, color) {
 }
 
 /* Reusable Grafana Time-Series Chart Engine */
+const isNumVal = v => v !== null && v !== undefined && !Number.isNaN(Number(v));
+
 function calcStats(arr) {
-  if (!arr.length) return { cur: 0, avg: 0, max: 0 };
-  let sum = 0, max = -Infinity;
-  for (const v of arr) { sum += v; if (v > max) max = v; }
-  return { cur: arr[arr.length - 1], avg: sum / arr.length, max };
+  let sum = 0, cnt = 0, max = -Infinity, cur = null;
+  for (const v of arr) {
+    if (!isNumVal(v)) continue;
+    const nv = Number(v);
+    sum += nv;
+    cnt++;
+    if (nv > max) max = nv;
+    cur = nv;
+  }
+  if (!cnt) return { cur: null, avg: null, max: null };
+  return { cur, avg: sum / cnt, max };
 }
 
 function drawChart(chartId, canvas, cfg, hoverIdx = -1) {
@@ -998,7 +1007,9 @@ function drawChart(chartId, canvas, cfg, hoverIdx = -1) {
 
   cfg.series.forEach(s => {
     if (hidden.has(s.key) || s.stack || s.axis === "right") return;
-    for (let i = 0; i < n; i++) if ((s.data[i] || 0) > maxL) maxL = s.data[i];
+    for (let i = 0; i < n; i++) {
+      if (isNumVal(s.data[i]) && s.data[i] > maxL) maxL = s.data[i];
+    }
   });
   if (cfg.yMax !== undefined) maxL = cfg.yMax;
   else maxL = maxL > 0 ? maxL * 1.12 : 10;
@@ -1008,7 +1019,9 @@ function drawChart(chartId, canvas, cfg, hoverIdx = -1) {
     maxR = 0;
     cfg.series.forEach(s => {
       if (hidden.has(s.key) || s.axis !== "right") return;
-      for (let i = 0; i < n; i++) if ((s.data[i] || 0) > maxR) maxR = s.data[i];
+      for (let i = 0; i < n; i++) {
+        if (isNumVal(s.data[i]) && s.data[i] > maxR) maxR = s.data[i];
+      }
     });
     maxR = maxR > 0 ? maxR * 1.2 : 1;
   }
@@ -1099,58 +1112,93 @@ function drawChart(chartId, canvas, cfg, hoverIdx = -1) {
   }
   ctx.textAlign = "center";
 
-  // Stacked areas
+  // Stacked areas (split across null/timeout gaps)
   let cumPrev = new Array(n).fill(0);
+  const hasStackData = new Array(n).fill(false);
   stackedSeries.forEach(s => {
-    const cumCur = cumPrev.map((v, i) => v + Math.max(0, s.data[i] || 0));
-    ctx.beginPath();
     for (let i = 0; i < n; i++) {
-      const x = xAt(i), y = yAtL(cumCur[i]);
-      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      if (isNumVal(s.data[i])) hasStackData[i] = true;
     }
-    for (let i = n - 1; i >= 0; i--) ctx.lineTo(xAt(i), yAtL(cumPrev[i]));
-    ctx.closePath();
-    ctx.fillStyle = s.fill || s.color + "38";
-    ctx.fill();
+  });
+  stackedSeries.forEach(s => {
+    const cumCur = cumPrev.map((v, i) => v + (isNumVal(s.data[i]) ? Math.max(0, s.data[i]) : 0));
+    let segStart = -1;
+    for (let i = 0; i <= n; i++) {
+      const valid = i < n && hasStackData[i] && isNumVal(s.data[i]);
+      if (valid && segStart === -1) {
+        segStart = i;
+      } else if (!valid && segStart !== -1) {
+        const segEnd = i - 1;
+        if (segEnd > segStart) {
+          ctx.beginPath();
+          for (let j = segStart; j <= segEnd; j++) {
+            const x = xAt(j), y = yAtL(cumCur[j]);
+            if (j === segStart) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+          }
+          for (let j = segEnd; j >= segStart; j--) ctx.lineTo(xAt(j), yAtL(cumPrev[j]));
+          ctx.closePath();
+          ctx.fillStyle = s.fill || s.color + "38";
+          ctx.fill();
 
-    ctx.beginPath();
-    for (let i = 0; i < n; i++) {
-      const x = xAt(i), y = yAtL(cumCur[i]);
-      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+          ctx.beginPath();
+          for (let j = segStart; j <= segEnd; j++) {
+            const x = xAt(j), y = yAtL(cumCur[j]);
+            if (j === segStart) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+          }
+          ctx.strokeStyle = s.color;
+          ctx.lineWidth = s.width || 1.4;
+          ctx.stroke();
+        }
+        segStart = -1;
+      }
     }
-    ctx.strokeStyle = s.color;
-    ctx.lineWidth = s.width || 1.4;
-    ctx.stroke();
     cumPrev = cumCur;
   });
 
-  // Non-stacked series
+  // Non-stacked series (split across null/timeout gaps)
   cfg.series.forEach(s => {
     if (hidden.has(s.key) || s.stack) return;
     const yFn = s.axis === "right" ? yAtR : yAtL;
-    if (s.fill) {
-      ctx.beginPath();
-      for (let i = 0; i < n; i++) {
-        const x = xAt(i), y = yFn(s.data[i] || 0);
-        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    let segStart = -1;
+    for (let i = 0; i <= n; i++) {
+      const valid = i < n && isNumVal(s.data[i]);
+      if (valid && segStart === -1) {
+        segStart = i;
+      } else if (!valid && segStart !== -1) {
+        const segEnd = i - 1;
+        if (segEnd > segStart) {
+          if (s.fill) {
+            ctx.beginPath();
+            for (let j = segStart; j <= segEnd; j++) {
+              const x = xAt(j), y = yFn(s.data[j]);
+              if (j === segStart) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+            }
+            ctx.lineTo(xAt(segEnd), padT + plotH);
+            ctx.lineTo(xAt(segStart), padT + plotH);
+            ctx.closePath();
+            ctx.fillStyle = s.fill;
+            ctx.fill();
+          }
+          ctx.beginPath();
+          for (let j = segStart; j <= segEnd; j++) {
+            const x = xAt(j), y = yFn(s.data[j]);
+            if (j === segStart) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+          }
+          ctx.strokeStyle = s.color;
+          ctx.lineWidth = s.width || 1.7;
+          if (s.dashed) ctx.setLineDash([4, 3]);
+          else ctx.setLineDash([]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        } else {
+          ctx.beginPath();
+          ctx.arc(xAt(segStart), yFn(s.data[segStart]), 2, 0, Math.PI * 2);
+          ctx.fillStyle = s.color;
+          ctx.fill();
+        }
+        segStart = -1;
       }
-      ctx.lineTo(xAt(n - 1), padT + plotH);
-      ctx.lineTo(xAt(0), padT + plotH);
-      ctx.closePath();
-      ctx.fillStyle = s.fill;
-      ctx.fill();
     }
-    ctx.beginPath();
-    for (let i = 0; i < n; i++) {
-      const x = xAt(i), y = yFn(s.data[i] || 0);
-      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-    }
-    ctx.strokeStyle = s.color;
-    ctx.lineWidth = s.width || 1.7;
-    if (s.dashed) ctx.setLineDash([4, 3]);
-    else ctx.setLineDash([]);
-    ctx.stroke();
-    ctx.setLineDash([]);
   });
 
   // Crosshair hover
@@ -1169,7 +1217,8 @@ function drawChart(chartId, canvas, cfg, hoverIdx = -1) {
     let hCum = 0;
     cfg.series.forEach(s => {
       if (hidden.has(s.key)) return;
-      let val = s.data[hoverIdx] || 0;
+      const val = s.data[hoverIdx];
+      if (!isNumVal(val)) return;
       let py;
       if (s.stack) {
         hCum += Math.max(0, val);
@@ -1217,7 +1266,9 @@ function showTooltip(mx, my, chartId, cfg, idx) {
     .filter(s => !hidden.has(s.key))
     .map(s => {
       const v = s.data[idx];
-      const formatted = s.fmt ? s.fmt(v) : (cfg.vFormat ? cfg.vFormat(v) : fmtNum(v, 2));
+      const formatted = !isNumVal(v)
+        ? `<span style="color:var(--text-muted);font-weight:400;">No data / Timeout</span>`
+        : (s.fmt ? s.fmt(v) : (cfg.vFormat ? cfg.vFormat(v) : fmtNum(v, 2)));
       return `<div class="tt-row"><span class="tt-left"><span class="legend-swatch" style="background:${s.color}"></span>${s.label}</span><span class="tt-val">${formatted}</span></div>`;
     }).join("");
   tt.innerHTML = `<div class="tt-time">${fmtTimeFull(cfg.timestamps[idx])}</div>${rows}`;
@@ -1248,7 +1299,8 @@ function renderLegend(chartId, el, cfg) {
   const hidden = state.hiddenSeries[chartId] || new Set();
   const rows = cfg.series.map(s => {
     const st = calcStats(s.data);
-    const f = s.fmt ? s.fmt : (cfg.vFormat ? cfg.vFormat : v => fmtNum(v, 2));
+    const rawFmt = s.fmt ? s.fmt : (cfg.vFormat ? cfg.vFormat : v => fmtNum(v, 2));
+    const f = v => isNumVal(v) ? rawFmt(v) : "-";
     return `<div class="legend-row ${hidden.has(s.key) ? "muted" : ""}" onclick="toggleSeries('${chartId}','${s.key}')">
       <span class="legend-name"><span class="legend-swatch" style="background:${s.color}"></span>${s.label}</span>
       <span class="legend-num">${f(st.cur)}</span>

@@ -908,8 +908,15 @@ class MonitoringStore:
 
         if n["is_live"] and self.db:
             since = now - cfg["seconds"]
-            pts = self.db.query_dns(nid, since, max_points=260)
-            return pts if pts else list(self.live_ring[nid])
+            pts = self.db.query_dns(nid, since, max_points=480)
+            if not pts:
+                pts = list(self.live_ring[nid])
+            dns_keys = (
+                "hits", "miss", "total_qps", "hit_ratio", "noerror", "nxdomain",
+                "servfail", "refused", "bogus", "prefetch", "expired",
+                "rtt_ms", "rtt_median_ms", "mem_rrset_mb", "mem_msg_mb", "cpu_pct", "ram_pct",
+            )
+            return self._align_series_to_window(pts, now, cfg, dns_keys)
 
         # Demo mode
         if range_key == "15m":
@@ -929,12 +936,44 @@ class MonitoringStore:
                 pts.append(self._make_dns_point(n, ts, step_sec=step, update_counters=False))
         return pts
 
+    @staticmethod
+    def _align_series_to_window(pts: List[dict], now: int, cfg: dict, keys: Tuple[str, ...]) -> List[dict]:
+        """Map samples onto a full [now - range, now] grid; missing/timeout periods become null gaps."""
+        window_sec = cfg["seconds"]
+        step = max(1, cfg["step"])
+        count = max(60, min(240, window_sec // step))
+        bucket_sec = window_sec / count
+        start_ts = now - window_sec
+        max_gap = max(25.0, bucket_sec * 2.0)
+
+        sorted_pts = sorted(pts, key=lambda p: p["ts"]) if pts else []
+        n_pts = len(sorted_pts)
+        p_idx = 0
+        out: List[dict] = []
+
+        for i in range(count):
+            bts = int(start_ts + (i + 0.5) * bucket_sec)
+            while p_idx + 1 < n_pts and abs(sorted_pts[p_idx + 1]["ts"] - bts) <= abs(sorted_pts[p_idx]["ts"] - bts):
+                p_idx += 1
+            if n_pts > 0 and abs(sorted_pts[p_idx]["ts"] - bts) <= max_gap:
+                row = {**sorted_pts[p_idx], "ts": bts}
+                out.append(row)
+            else:
+                gap_row = {"ts": bts, "gap": True}
+                for k in keys:
+                    gap_row[k] = None
+                out.append(gap_row)
+        return out
+
     def _build_host_series(self, range_key: str) -> List[dict]:
         cfg = RANGE_CONFIG.get(range_key, RANGE_CONFIG["24h"])
         now = int(time.time())
         if self.is_live_mode and self.db:
-            pts = self.db.query_host(now - cfg["seconds"], max_points=260)
-            return pts if pts else list(self.host_ring)
+            pts = self.db.query_host(now - cfg["seconds"], max_points=480)
+            if not pts:
+                pts = list(self.host_ring)
+            host_keys = ("cpu_pct", "load1", "ram_used_mb", "ram_cached_mb", "ram_free_mb", "rx_bps", "tx_bps")
+            return self._align_series_to_window(pts, now, cfg, host_keys)
 
         if range_key == "15m":
             return list(self.host_ring)[-180:]
