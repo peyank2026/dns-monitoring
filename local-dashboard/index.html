@@ -2054,6 +2054,7 @@ function renderDDoSView() {
   const alerts = dd.active_alerts || [];
   const blocks = dd.dyn_blocks || [];
   const incidents = dd.incidents || [];
+  const ti = dd.threat_intel;
 
   root.innerHTML = `
     <div class="panel" style="margin-bottom:14px;border-left:4px solid ${stColor};">
@@ -2117,12 +2118,29 @@ function renderDDoSView() {
       </div>
     </div>
 
-    <div class="panel">
+    <div class="panel" style="margin-bottom:14px;">
       <div class="panel-head"><div class="panel-title">Recent Incident Log (Last 50)</div><div class="panel-sub">Riwayat deteksi serangan &amp; lonjakan anomali</div></div>
       <div class="panel-body table-scroll">
         ${incidents.length ? `<table class="data-table"><thead><tr><th>Time</th><th>Status</th><th>Cluster QPS</th><th>NXDOMAIN QPS</th><th>RX Mbps</th><th>Summary</th></tr></thead><tbody>` +
           incidents.map(inc => `<tr><td style="font-family:var(--mono);white-space:nowrap;">${inc.time_str}</td><td><strong style="color:${inc.severity === "critical" ? PALETTE.red : PALETTE.amber}">${inc.status}</strong></td><td>${inc.total_qps}</td><td>${inc.nxdomain_qps}</td><td>${inc.rx_mbps}</td><td>${inc.summary}</td></tr>`).join("") +
           `</tbody></table>` : `<div style="color:var(--text-muted);padding:16px;text-align:center;">Belum ada insiden tercatat sejak server dijalankan.</div>`}
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-head">
+        <div>
+          <div class="panel-title">Threat Intel — Judol / Malware NXDOMAIN &amp; C2 RTBH</div>
+          <div class="panel-sub">${ti ? `Last sync: ${escHtml(ti.updated_at || "-")}` : "Jalankan mitigation/threat-intel-sync.py (cron) untuk mengisi feed"}</div>
+        </div>
+        <span class="panel-badge ${ti ? "online" : ""}">${ti ? "SYNCED" : "IDLE"}</span>
+      </div>
+      <div class="panel-body">
+        ${ti ? `<div class="kpi-grid" style="margin-bottom:0;">
+          <div class="kpi-card"><div class="kpi-label">Domain Diblokir (NXDOMAIN)</div><div class="kpi-val" style="color:${PALETTE.orange}">${fmtInt(ti.domain_count || 0)}</div><div class="kpi-sub">URLhaus + Hagezi TIF + Lokal</div></div>
+          <div class="kpi-card"><div class="kpi-label">Malware C2 IP (Non-CDN)</div><div class="kpi-val" style="color:${PALETTE.red}">${fmtInt(ti.c2_ip_count || 0)}</div><div class="kpi-sub">Feodo + Spamhaus DROP</div></div>
+          <div class="kpi-card"><div class="kpi-label">Pushed ke Router RTBH</div><div class="kpi-val" style="color:${PALETTE.blue}">${fmtInt((ti.rtbh && ti.rtbh.pushed) || 0)}</div><div class="kpi-sub">${ti.rtbh && ti.rtbh.dry_run ? "Dry-run mode" : "Active RTBH"}</div></div>
+        </div>` : `<div style="color:var(--text-muted);font-size:12px;">Belum ada hasil sync. Jalankan: <code>python3 /opt/dns-monitoring/mitigation/threat-intel-sync.py --dry-run</code></div>`}
       </div>
     </div>
   `;

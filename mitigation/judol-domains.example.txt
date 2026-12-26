@@ -1,0 +1,5 @@
+# Contoh daftar domain judol / phishing / berbahaya tambahan (1 domain per baris).
+# Salin menjadi judol-domains.txt lalu tambahkan domain dari TrustPositif / temuan lokal.
+# Baris diawali '#' diabaikan.
+# contoh-judol-1.com
+# contoh-phishing-2.xyz

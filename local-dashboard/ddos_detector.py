@@ -14,6 +14,7 @@ Detects:
 from collections import deque
 import json
 import os
+from pathlib import Path
 import re
 import threading
 import time
@@ -41,6 +42,7 @@ DDOS_MIN_SERVFAIL_QPS = _env_float("DDOS_MIN_SERVFAIL_QPS", 50.0)
 DDOS_RX_MBPS_THRESHOLD = _env_float("DDOS_RX_MBPS_THRESHOLD", 500.0)
 DDOS_ALERT_COOLDOWN_SEC = int(_env_float("DDOS_ALERT_COOLDOWN_SEC", 60.0))
 DDOS_WEBHOOK_URL = os.environ.get("DDOS_WEBHOOK_URL", "").strip()
+THREAT_STATUS_FILE = Path(os.environ.get("THREAT_STATUS_FILE", "/tmp/threat-intel-status.json"))
 
 
 def parse_dynblocks(text: str) -> List[dict]:
@@ -281,6 +283,12 @@ class DDoSDetector:
     def get_payload(self, refresh_blocks: bool = False) -> dict:
         if refresh_blocks:
             self.refresh_dynblocks()
+        threat_intel = None
+        if THREAT_STATUS_FILE.exists():
+            try:
+                threat_intel = json.loads(THREAT_STATUS_FILE.read_text(encoding="utf-8"))
+            except Exception:
+                threat_intel = None
         with self.lock:
             return {
                 "status": self.status,
@@ -302,4 +310,5 @@ class DDoSDetector:
                 "dyn_blocks": list(self.dyn_blocks),
                 "dyn_blocks_error": self.dyn_blocks_error,
                 "dyn_blocks_updated": self.dyn_blocks_updated,
+                "threat_intel": threat_intel,
             }
